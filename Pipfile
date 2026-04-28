@@ -14,7 +14,7 @@ jinja2 = "*"
 regis-cli = {file = ".", editable = true}
 cookiecutter = ">=2.7.1"
 referencing = "<0.37.0"
-python-gitlab = ">=4.4.0"
+python-gitlab = ">=8.3.0"
 json-schema-for-humans = "*"
 chardet = ">=5.0.0"
 charset-normalizer = ">=2.0.0"
