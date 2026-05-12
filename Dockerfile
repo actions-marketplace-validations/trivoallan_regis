@@ -1,5 +1,5 @@
 # Stage 1: Build the dashboard assets
-FROM node:25-slim AS frontend-builder
+FROM node:26-slim AS frontend-builder
 RUN npm install -g pnpm@10.10.0
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml* ./
