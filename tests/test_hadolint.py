@@ -1,46 +1,34 @@
 """Tests for the hadolint analyzer."""
 
-import json
-from unittest.mock import MagicMock, patch
+import pytest
 
-from regis.analyzers.hadolint import HadolintAnalyzer
+from regis.core.domain.analyzers.hadolint import HadolintAnalyzer
+from tests.fakes import FakeImageInspector, FakeToolRunner, make_ctx
 
+_HISTORY_WITH_ENTRIES = [
+    {"created_by": '/bin/sh -c #(nop)  CMD ["python3"]'},
+    {"created_by": "bazel build //common:rootfs"},
+]
 
-class MockRegistryClient:
-    def __init__(self, username=None, password=None):
-        self.registry = "registry-1.docker.io"
-        self.username = username
-        self.password = password
+_MANIFEST = {"mediaType": "single", "config": {"digest": "sha256:c"}}
 
 
 class TestHadolintAnalyzer:
-    @patch("regis.analyzers.hadolint.subprocess.run")
-    def test_hadolint_passes(self, mock_run):
-        # We need two mock returns for the two subprocess.run calls
-        # 1. skopeo inspect
-        # 2. hadolint
+    @pytest.fixture
+    def analyzer(self):
+        return HadolintAnalyzer()
 
-        def side_effect(cmd, **kwargs):
-            if cmd[0] == "skopeo":
-                return MagicMock(
-                    stdout=json.dumps(
-                        {
-                            "history": [
-                                {"created_by": '/bin/sh -c #(nop)  CMD ["python3"]'},
-                                {"created_by": "bazel build //common:rootfs"},
-                            ]
-                        }
-                    )
-                )
-            elif cmd[0] == "hadolint":
-                # Returns empty array for no violations
-                return MagicMock(stdout="[]")
+    def _make_ctx(self, history, issues, platform=None):
+        inspector = FakeImageInspector(
+            manifest=_MANIFEST,
+            blob={"history": history},
+        )
+        tools = FakeToolRunner(lint_dockerfile=issues)
+        return make_ctx(inspector=inspector, tools=tools, platform=platform)
 
-        mock_run.side_effect = side_effect
-
-        client = MockRegistryClient()
-        analyzer = HadolintAnalyzer()
-        report = analyzer.analyze(client, "library/python", "latest")
+    def test_hadolint_passes(self, analyzer):
+        ctx = self._make_ctx(_HISTORY_WITH_ENTRIES, [])
+        report = analyzer.analyze(ctx)
 
         analyzer.validate(report)
         assert report["passed"] is True
@@ -48,42 +36,22 @@ class TestHadolintAnalyzer:
         assert report["issues_by_level"]["error"] == 0
         assert report["issues_by_level"]["warning"] == 0
 
-    @patch("regis.analyzers.hadolint.subprocess.run")
-    def test_hadolint_fails(self, mock_run):
-        def side_effect(cmd, **kwargs):
-            if cmd[0] == "skopeo":
-                return MagicMock(
-                    stdout=json.dumps(
-                        {
-                            "history": [
-                                {"created_by": "apt-get install curl"},
-                            ]
-                        }
-                    )
-                )
-            elif cmd[0] == "hadolint":
-                # Returns 1 violation (DL3008 for apt-get)
-                # Note: `kwargs.get('input')` can be checked if we want to assert the drafted Dockerfile
-                return MagicMock(
-                    stdout=json.dumps(
-                        [
-                            {
-                                "code": "DL3008",
-                                "column": 1,
-                                "file": "-",
-                                "level": "warning",
-                                "line": 2,
-                                "message": "Pin versions in apt get install.",
-                            }
-                        ]
-                    )
-                )
-
-        mock_run.side_effect = side_effect
-
-        client = MockRegistryClient()
-        analyzer = HadolintAnalyzer()
-        report = analyzer.analyze(client, "library/python", "latest")
+    def test_hadolint_fails(self, analyzer):
+        issues = [
+            {
+                "code": "DL3008",
+                "column": 1,
+                "file": "-",
+                "level": "warning",
+                "line": 2,
+                "message": "Pin versions in apt get install.",
+            }
+        ]
+        ctx = self._make_ctx(
+            [{"created_by": "apt-get install curl"}],
+            issues,
+        )
+        report = analyzer.analyze(ctx)
 
         analyzer.validate(report)
         assert report["passed"] is False

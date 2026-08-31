@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from click.testing import CliRunner
 
-from regis.cli import main
+from regis.adapters.driving.cli.cli import main
 
 # Minimal analysis report that satisfies the evaluator
 _MINIMAL_REPORT = {
@@ -49,6 +49,41 @@ class TestRulesShow:
         )
         # Should still work — missing file is silently ignored
         assert result.exit_code == 0
+
+    def test_show_yaml_format(self):
+        import yaml
+
+        runner = CliRunner()
+        result = runner.invoke(
+            main,
+            ["rules", "show", "registry-domain-whitelist", "--format", "yaml"],
+        )
+        assert result.exit_code == 0
+        data = yaml.safe_load(result.output)
+        assert data["slug"] == "registry-domain-whitelist"
+        assert data["level"] == "critical"
+        # YAML formatting hints: no JSON braces around the top-level
+        assert not result.output.lstrip().startswith("{")
+
+    def test_show_yaml_format_short_flag(self):
+        import yaml
+
+        runner = CliRunner()
+        result = runner.invoke(
+            main,
+            ["rules", "show", "registry-domain-whitelist", "-f", "yaml"],
+        )
+        assert result.exit_code == 0
+        data = yaml.safe_load(result.output)
+        assert data["slug"] == "registry-domain-whitelist"
+
+    def test_show_invalid_format_rejected(self):
+        runner = CliRunner()
+        result = runner.invoke(
+            main,
+            ["rules", "show", "registry-domain-whitelist", "--format", "toml"],
+        )
+        assert result.exit_code != 0
 
 
 class TestRulesList:
@@ -131,7 +166,11 @@ class TestRulesEvaluate:
         assert "Failed to load rules file" in result.output
 
     def test_fail_flag_exits_nonzero_on_breach(self, tmp_path):
-        """--fail exits 1 when a failing rule meets the fail-level threshold."""
+        """--fail exits 1 when a failing rule meets the fail-level threshold.
+
+        registry-domain-whitelist is no longer auto-injected; a rules file that
+        declares it explicitly must be provided so the evaluator runs it.
+        """
         report_file = self._write_report(
             tmp_path,
             {
@@ -142,6 +181,14 @@ class TestRulesEvaluate:
                 },
             },
         )
+        rules_yaml = tmp_path / "rules.yaml"
+        rules_yaml.write_text(
+            "rules:\n"
+            "  - provider: core\n"
+            "    criterion: registry-domain-whitelist\n"
+            "    slug: registry-domain-whitelist\n",
+            encoding="utf-8",
+        )
         runner = CliRunner()
         result = runner.invoke(
             main,
@@ -149,6 +196,8 @@ class TestRulesEvaluate:
                 "rules",
                 "evaluate",
                 str(report_file),
+                "--rules",
+                str(rules_yaml),
                 "--fail",
                 "--fail-level",
                 "critical",
@@ -161,7 +210,7 @@ class TestRulesEvaluate:
         # Use docker.io which passes the whitelist check
         report_file = self._write_report(tmp_path)
         runner = CliRunner()
-        with patch("regis.rules.evaluator.evaluate_rules") as mock_eval:
+        with patch("regis.core.domain.rules.evaluator.evaluate_rules") as mock_eval:
             mock_eval.return_value = {
                 "score": 100,
                 "all_rules": ["r1"],

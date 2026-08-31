@@ -3,88 +3,35 @@
 > **Registry Scores** — Container Security & Policy-as-Code Orchestration
 
 ![Coverage](./coverage-badge.svg)
+[![Docker Image Size](./image-size-badge.svg)](https://github.com/trivoallan/regis/pkgs/container/regis)
 
 Regis provides unified container analysis, custom playbooks, and highly customizable interactive reports for production-ready CI/CD.
 
-## Documentation
+[![Dashboard Overview](.github/assets/report-overview.png)](https://trivoallan.github.io/regis/docs/reference/playbooks/default/examples/alpine)
 
-Comprehensive documentation, including installation and usage guides, is available at:
-**[https://trivoallan.github.io/regis/](https://trivoallan.github.io/regis/)**
+**[Explore the interactive example report →](https://trivoallan.github.io/regis/docs/reference/playbooks/default/examples/alpine)**
 
 ## Key Features
 
-- **Unified Registry Inspection** — Fast, multi-arch metadata extraction from any OCI-compliant registry using `skopeo`.
-- **Pluggable Analyzer Ecosystem** — Orchestrates industry-standard tools like `Trivy`, `Skopeo`, `Hadolint`, and `Dockle` to gather comprehensive security insights.
+- **Unified Registry Inspection** — Fast, multi-arch metadata extraction from any OCI-compliant registry using `regctl`.
+- **Pluggable Analyzer Ecosystem** — Orchestrates industry-standard tools like `grype`, `regctl`, `Hadolint`, and `Dockle` to gather comprehensive security insights.
 - **Policy-as-Code Playbooks** — Define compliance and security rules (e.g., "no critical vulnerabilities", "maximum image age") using flexible `jsonLogic` evaluations.
 - **Hybrid Reporting** — Simultaneously generates machine-readable JSON for automation and rich, interactive HTML dashboards for human review.
 - **CI/CD Native** — Designed to integrate seamlessly into GitHub Actions or GitLab CI pipelines with first-class support for MR/PR reporting.
 - **Efficient Caching** — Reuse existing analysis results to speed up repeated evaluations and report regeneration.
 
-## Built-in Analyzers
+## Documentation
 
-| Analyzer     | Description                                                                            |
-| ------------ | -------------------------------------------------------------------------------------- |
-| `skopeo`     | Extracts multi-arch metadata, OS/Architecture labels, layers, and root user detection. |
-| `trivy`      | Performs vulnerability scanning and generates Software Bill of Materials (SBOM).       |
-| `provenance` | Verifies image build provenance and SLSA metadata.                                     |
-| `endoflife`  | Checks for End-Of-Life (EOL) status of base images using `endoflife.date`.             |
-| `freshness`  | Calculates image age and identifies potential maintenance risks.                       |
-| `hadolint`   | Lints Dockerfiles for security and best practice violations.                           |
-| `size`       | Analyzes image size and layer distribution for optimization.                           |
-| `versioning` | Ensures semantic versioning consistency and tag validation.                            |
+Full documentation lives at **[trivoallan.github.io/regis](https://trivoallan.github.io/regis/)**:
 
----
+- 🚀 [Getting Started](https://trivoallan.github.io/regis/docs/usage/getting-started) — install Regis and run your first analysis.
+- 📚 [Concepts](https://trivoallan.github.io/regis/docs/concepts/introduction) — analyzers, playbooks, rules, and scoring.
+- 🛠️ [Usage Guides](https://trivoallan.github.io/regis/docs/usage/analyze-image) — analyze images, manage scanner tools, configure registries.
+- 📖 [CLI Reference](https://trivoallan.github.io/regis/docs/reference/cli) — every command and flag.
 
-## Report Preview
+## GitHub Action
 
-`regis` generates high-quality, interactive HTML dashboards.
-Below is a preview of the different sections available in a standard report.
-
-**[Explore the interactive Alpine example report here](https://trivoallan.github.io/regis/regis/0.14.0/_attachments/examples/alpine/index.html)**
-
-<details>
-<summary>📈 Dashboard Overview</summary>
-<br>
-<img src=".github/assets/report-overview.png" alt="Dashboard Overview" width="100%">
-</details>
-
-<details>
-<summary>✅ Compliance Analysis</summary>
-<br>
-<img src=".github/assets/report-compliance.png" alt="Compliance Analysis" width="100%">
-</details>
-
-<details>
-<summary>🛡️ Vulnerability & Security</summary>
-<br>
-<img src=".github/assets/report-security.png" alt="Vulnerability Security" width="100%">
-</details>
-
-<details>
-<summary>🔗 Supply Chain & Quality</summary>
-<br>
-<img src=".github/assets/report-supply-chain.png" alt="Supply Chain & Quality" width="100%">
-</details>
-
-<details>
-<summary>✨ Best Practices</summary>
-<br>
-<img src=".github/assets/report-best-practices.png" alt="Best Practices" width="100%">
-</details>
-
-<details>
-<summary>💡 Insights & Lifecycle</summary>
-<br>
-<img src=".github/assets/report-insights.png" alt="Insights & Lifecycle" width="100%">
-</details>
-
-<details>
-<summary>⚙️ Technical Details</summary>
-<br>
-<img src=".github/assets/report-technical-details.png" alt="Technical Details" width="100%">
-</details>
-
----
+Run Regis in CI with the [**regis-security-analysis**](https://github.com/marketplace/actions/regis-security-analysis) GitHub Action. It is maintained in its own repository — [**trivoallan/regis-action**](https://github.com/trivoallan/regis-action) (`uses: trivoallan/regis-action@v1`) — where you will find its inputs, outputs, and usage examples.
 
 ## License
 

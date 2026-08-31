@@ -12,60 +12,105 @@ Playbooks are the core of the `regis` evaluation engine. They define the securit
 
 A playbook serves two primary functions:
 
-1.  **Policy Enforcement**: It defines a set of "scorecards" (rules) that an image must pass to be considered compliant.
-2.  **Report Structuring**: It defines the layout and content of the generated HTML report, including pages, sections, and widgets.
+1.  **Policy Enforcement**: It defines a set of rules that an image must pass to be considered compliant.
+2.  **Report Structuring**: It controls what badges, tiers, and links appear in the generated report.
 
-By using playbooks, you can decouple the raw data extraction (performed by analyzers like Skopeo or Trivy) from the business logic used to evaluate that data. This allow you to apply different compliance standards to different environments or projects without changing the underlying analysis code.
+By using playbooks, you can decouple the raw data extraction (performed by analyzers like OCI or CVE) from the business logic used to evaluate that data. This allows you to apply different compliance standards to different environments or projects without changing the underlying analysis code.
+
+## Playbook format
+
+Playbooks use a Kubernetes-style resource envelope. Every `playbook.yaml` must declare these four top-level keys:
+
+| Field        | Required | Description                                                           |
+| ------------ | -------- | --------------------------------------------------------------------- |
+| `apiVersion` | yes      | Must be `regis.io/v1alpha1`.                                          |
+| `kind`       | yes      | Must be `Playbook`.                                                   |
+| `metadata`   | yes      | Identity and version of this playbook (see below).                    |
+| `spec`       | yes      | Rules, tiers, badges, presentation directives, and links (see below). |
+
+### `metadata` fields
+
+| Field                                          | Required | Description                                                                              |
+| ---------------------------------------------- | -------- | ---------------------------------------------------------------------------------------- |
+| `metadata.name`                                | yes      | Machine identifier — RFC 1123 DNS label (lowercase alphanumerics and `-`, max 63 chars). |
+| `metadata.title`                               | no       | Human-readable display name shown in reports.                                            |
+| `metadata.description`                         | no       | Human-readable description of what this playbook evaluates.                              |
+| `metadata.labels["app.kubernetes.io/version"]` | yes      | SemVer of your playbook bundle (e.g. `"1.0.0"`). Bump when you change rules.             |
+| `metadata.annotations`                         | no       | Free-form non-identifying metadata (arbitrary string key/value pairs).                   |
+
+### `spec` fields
+
+| Field               | Required | Description                                                                                                                                     |
+| ------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `spec.tiers`        | no       | Compliance tier thresholds (Gold / Silver / Bronze).                                                                                            |
+| `spec.rules`        | no       | Rules: bindings of a criterion (provider + criterion slug + options).                                                                           |
+| `spec.badges`       | no       | Dynamic status badges displayed in the report header.                                                                                           |
+| `spec.presentation` | no       | Platform-neutral presentation directives (badge labels, checklists, templates) consumed by integrations (e.g. GitLab MR, GitHub PR, Backstage). |
+| `spec.links`        | no       | Custom action links displayed in the report.                                                                                                    |
+
+### Field mapping from the legacy format
+
+If you have an existing playbook that uses the old flat format, run:
+
+```bash
+regis playbook upgrade path/to/playbook.yaml
+```
+
+The mapping is:
+
+| Legacy field                 | New location                                   |
+| ---------------------------- | ---------------------------------------------- |
+| `schemaVersion`              | replaced by `apiVersion`                       |
+| `version`                    | `metadata.labels["app.kubernetes.io/version"]` |
+| `name`                       | `metadata.title`                               |
+| `slug`                       | `metadata.name`                                |
+| `description`                | `metadata.description`                         |
+| `tiers`                      | `spec.tiers`                                   |
+| `rules`                      | `spec.rules`                                   |
+| `badges`                     | `spec.badges`                                  |
+| `integrations`               | `spec.presentation`                            |
+| `links`                      | `spec.links`                                   |
+| `pages`/`sections`/`sidebar` | removed (not used by the report viewer)        |
 
 ## Core Concepts
 
-The following concepts are central to understanding and creating playbooks. For a complete technical reference of all available attributes, refer to the [Playbook Schema Definition](../reference/schemas/playbook/definition.schema.md).
-
-### Scorecards
-
-A scorecard is a single evaluation rule. It defines a condition that must evaluate to true for the scorecard to pass. Scorecards are typically grouped into sections and can be assigned to priority levels (such as critical, warning, or info).
-
-### UI Structure
-
-Playbooks define how analysis results are presented in the HTML report through a hierarchical structure:
-
-- **Pages**: The top-level containers in the report. Each page is a distinct view in the SPA.
-- **Sections**: Groups of related scorecards and widgets within a page.
-- **Widgets**: Interactive UI components that display specific values or metrics. Widgets can be key-value summaries, KPI cards, or detailed tables.
-  rendered from templates.
-
-For example, a section named "Mandatory Requirements" becomes `mandatory_requirements`.
+The following concepts are central to understanding and creating playbooks. For a complete technical reference of all available attributes, refer to the [Playbook Schema Reference](../reference/schemas/playbook/v1alpha1/playbook.schema.md).
 
 ### Tiers
 
-Playbooks can define **Tiers** to categorize the overall quality of an image based on the compliance score. Each tier is defined by a name and a condition.
+Playbooks can define **Tiers** to categorize the overall quality of an image based on the compliance score. Each tier is defined by a name, a condition, and an optional `icon`.
 
 ```yaml
-tiers:
-  - name: Gold
-    condition: { ">": [{ var: rules_summary.score }, 90] }
-  - name: Silver
-    condition: { ">": [{ var: rules_summary.score }, 70] }
-  - name: Bronze
-    condition: { ">": [{ var: rules_summary.score }, 50] }
+spec:
+  tiers:
+    - name: Gold
+      icon: "🥇" # optional display icon (emoji)
+      condition: { ">": [{ var: rules_summary.score }, 90] }
+    - name: Silver
+      icon: "🥈"
+      condition: { ">": [{ var: rules_summary.score }, 70] }
+    - name: Bronze
+      icon: "🥉"
+      condition: { ">": [{ var: rules_summary.score }, 50] }
 ```
 
-The evaluator checks tiers in the order they are defined. The first tier whose condition evaluates to truthy is assigned to the report.
+The evaluator checks tiers in the order they are defined. The first tier whose condition evaluates to truthy is assigned to the report. The `icon` is surfaced in the analyze verdict block and reports; a tier without an `icon` renders with a neutral marker.
 
 ### Badges
 
 **Badges** provide high-level visual status indicators in the report header. They are dynamic and support variable interpolation using the `${var.path}` syntax.
 
 ```yaml
-badges:
-  - slug: score
-    scope: Score
-    value: "${rules_summary.score}"
-    class: information
-  - slug: freshness
-    scope: Freshness
-    condition: { "==": [{ var: rules.freshness-age.passed }, true] }
-    class: success
+spec:
+  badges:
+    - slug: score
+      scope: Score
+      value: "${rules_summary.score}"
+      class: information
+    - slug: freshness
+      scope: Freshness
+      condition: { "==": [{ var: rules.freshness-age.passed }, true] }
+      class: success
 ```
 
 | Field       | Description                                                                                                                 |
@@ -87,17 +132,14 @@ Scorecard conditions and widget display preferences use **JSON Logic**. This is 
 You use JSON Logic to access analysis results and perform comparisons. For example, to check if an image has no critical vulnerabilities, you would use:
 
 ```json
-{ "==": [{ "var": "results.trivy.critical_count" }, 0] }
+{ "==": [{ "var": "results.cve.critical_count" }, 0] }
 ```
 
-Or, to check the score of a specific section using its normalized name:
+Or, to check the overall playbook score:
 
 ```json
 {
-  ">=": [
-    { "var": "playbooks.0.pages.compliance.sections.security_checks.score" },
-    90
-  ]
+  ">=": [{ "var": "playbooks.0.score" }, 90]
 }
 ```
 
@@ -119,31 +161,31 @@ For example, to display the overall compliance score in a widget, you might use:
 - label: Overall Compliance
   value: "{{ playbooks.0.score }}%"
 - label: Mandatory Checks
-  value: "{{ playbooks.0.pages.compliance.sections.security_checks.score }}%"
+  value: "{{ playbooks.0.score }}%"
 ```
 
-## GitLab Integration
+## Presentation Directives
 
-Playbooks can automate Merge Request (MR) management in GitLab through the `integrations.gitlab` key.
+`spec.presentation` defines platform-neutral directives that consuming integrations (GitLab MR, GitHub PR, Backstage, etc.) can render. The playbook engine evaluates these directives once and exposes the results in the report; each integration then decides how to surface them.
 
-### Badge Synchronization
+### Badge Labels
 
-The `badges` list automatically synchronizes authorized status badges as GitLab labels. Each badge in the list is identified by its **slug**.
+The `badge_labels` list specifies which badge slugs integrations should surface as status labels. Each slug must match a badge defined in `spec.badges`.
 
 ```yaml
-integrations:
-  gitlab:
-    badges:
+spec:
+  presentation:
+    badge_labels:
       - score
       - freshness
       - cve-critical
 ```
 
-This ensures that the MR UI (labels) always reflects the visual status shown in the HTML report. Regular condition-based labels are deprecated in favor of this badge-driven approach.
+Integrations use this list to keep their label surface (e.g. GitLab MR labels, GitHub PR labels) in sync with the badge values shown in the HTML report.
 
-### MR Description Checklists
+### Checklists
 
-The `checklists` list adds configurable checklists to the body of the Merge Request description. This lets you define manual verification steps that reviewers must tick off before approving the MR.
+The `checklists` list adds configurable verification checklists to integration surfaces (e.g. the Merge Request or Pull Request description). Each checklist lets you define manual steps that reviewers must tick off before approving.
 
 Each checklist can have a `title` and a list of `items`. Each item has a mandatory `label` and two optional conditions:
 
@@ -153,15 +195,15 @@ Each checklist can have a `title` and a list of `items`. Each item has a mandato
 | `check_if` | A JSON Logic expression. If provided and truthy, the checkbox renders pre-checked (`- [x]`). Otherwise it renders unchecked (`- [ ]`).                                  |
 
 ```yaml
-integrations:
-  gitlab:
+spec:
+  presentation:
     checklists:
       - title: 📝 Security Review
         items:
           - label: Security review completed # <1>
           - label: No critical vulnerabilities found
-            show_if: { "==": [{ var: results.trivy.critical_count }, 0] } # <2>
-            check_if: { "==": [{ var: results.trivy.critical_count }, 0] } # <3>
+            show_if: { "==": [{ var: results.cve.critical_count }, 0] } # <2>
+            check_if: { "==": [{ var: results.cve.critical_count }, 0] } # <3>
       - title: 🚀 Compliance checks
         items:
           - label: Image from a trusted registry
@@ -185,11 +227,11 @@ integrations:
 You can use `show_if` and `check_if` independently. For example, an item may always be shown (`no show_if`) but pre-checked only when a condition passes.
 :::
 
-The engine exposes the resolved checklists as `mr_description_checklists` (a list of `{title, items: [{label, checked}]}` objects) in the playbook evaluation result. The CI layer converts this list to Markdown checklists with H2 titles and appends it to the MR description.
+The engine exposes the resolved checklists as `checklists` (a list of `{title, items: [{label, checked}]}` objects) in the playbook evaluation result. Each integration converts this list to its native format — for example, a GitLab CI job appends them as Markdown checklists to the MR description.
 
-### MR Templates
+### Templates
 
-The `templates` list lets you define Cookiecutter templates that will be rendered directly into the Merge Request branch by the pipeline. This is useful for automatically generating boilerplate code, security compliance files, or evidence reports based on the analysis results.
+The `templates` list lets you define Cookiecutter templates that integrations can render into their target branch or workspace. This is useful for automatically generating boilerplate code, security compliance files, or evidence reports based on the analysis results.
 
 Each item must have a `url` and an optional `condition`:
 
@@ -200,12 +242,12 @@ Each item must have a `url` and an optional `condition`:
 | `condition` | A JSON Logic expression. If provided, the template is only evaluated and generated when the condition evaluates to truthy.                               |
 
 ```yaml
-integrations:
-  gitlab:
+spec:
+  presentation:
     templates:
       - url: "https://github.com/my-org/security-evidence-template"
         directory: "templates/my-evidence" # optional
-        condition: { ">": [{ var: results.trivy.critical_count }, 0] }
+        condition: { ">": [{ var: results.cve.critical_count }, 0] }
 ```
 
 :::warning
@@ -219,7 +261,166 @@ Because Cookiecutter ignores extra context variables that aren't defined in the 
 
 :::
 
-During evaluation, templates whose condition passes are aggregated. The CLI then executes these templates with access to the full analysis context (e.g., `cookiecutter.regis.score`), and writes the generated files back to the current working directory so they can be committed to the MR branch.
+During evaluation, templates whose condition passes are aggregated and exposed as `templates` in the playbook result. Each integration then executes these templates with the full analysis context (e.g., `cookiecutter.regis.score`) and writes the generated files to the appropriate location.
+
+## Bundle Structure
+
+A playbook is a **directory** (bundle) rather than a single file. The bundle uses fixed filenames by convention:
+
+```text
+my-playbook/
+├── playbook.yaml        # apiVersion/kind/metadata/spec envelope
+├── meta.schema.json     # JSON Schema for --meta validation
+└── README.md
+```
+
+You can pass a bundle directory anywhere a playbook path is accepted:
+
+```bash
+regis analyze myimage:latest --playbook ./my-playbook/
+```
+
+Legacy single-file playbooks using the old `schemaVersion`/`name` format are automatically upgraded on load. To migrate permanently, run:
+
+```bash
+regis playbook upgrade path/to/playbook.yaml
+```
+
+---
+
+## Metadata
+
+Playbooks can declare required and optional metadata fields that must be supplied by the project using `--meta KEY=VALUE` flags. Typical use cases: internal project identifiers, security validation document URLs, or compliance ticket references.
+
+### Well-known fields
+
+Regis ships with a base schema defining standard CI metadata fields:
+
+| Field         | Type                     | Description           |
+| ------------- | ------------------------ | --------------------- |
+| `ci.platform` | `"github"` \| `"gitlab"` | CI platform           |
+| `ci.job.id`   | `string`                 | CI job identifier     |
+| `ci.job.url`  | `string` (URI)           | URL to the CI job run |
+
+These fields are always recognized — no schema required to use them.
+
+### Extending the schema
+
+To declare project-specific required or optional fields, create a `meta.schema.json` inside the bundle that extends the well-known base via JSON Schema `allOf`:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "allOf": [{ "$ref": "https://regis/schemas/meta/well-known.schema.json" }],
+  "properties": {
+    "PROJECT_ID": {
+      "type": "string",
+      "description": "Internal project identifier"
+    },
+    "SEC_DOC_URL": {
+      "type": "string",
+      "format": "uri",
+      "description": "Link to security validation document"
+    }
+  },
+  "required": ["PROJECT_ID"]
+}
+```
+
+Missing required fields cause the `metadata` analyzer to report a validation failure. Optional fields not provided are recorded as `null` but do not fail the analysis.
+
+### Supplying metadata
+
+Pass metadata at analysis time using `--meta`:
+
+```bash
+regis analyze myimage:latest \
+  --playbook ./my-playbook/ \
+  -m PROJECT_ID=PROJ-42 \
+  -m SEC_DOC_URL=https://jira.example.com/browse/SEC-99 \
+  -m ci.platform=github
+```
+
+Metadata is stored in the report under the top-level `metadata` namespace, making it accessible in all rule conditions, badges, and template expressions (for example `{"var": "metadata.ci.platform"}`).
+
+### Deferred metadata (--rerun)
+
+Metadata is often not available at analysis time — for example, the security validation document URL is only known after a parallel approval process completes. You can re-inject metadata without re-running the full image analysis:
+
+```bash
+# Day 1: full analysis (PROJECT_ID not yet known)
+regis analyze myimage:latest --playbook ./my-playbook/
+
+# Day N: once the project ID is confirmed
+regis analyze --rerun metadata \
+  --report ./reports/registry/repo/digest/ \
+  -m PROJECT_ID=PROJ-42 \
+  -m SEC_DOC_URL=https://jira.example.com/browse/SEC-99
+```
+
+The `--rerun` path updates `report.json` in place and replays the full playbook evaluation (rules → tiers → badges) against the patched data.
+
+### Using metadata in rules, badges, and checklists
+
+Metadata values are accessible under `metadata.*` via JSON Logic `var`:
+
+**Rule — require PROJECT_ID before granting a compliance tier:**
+
+```yaml
+spec:
+  rules:
+    - provider: metadata
+      criterion: metadata
+      slug: project-registered
+      level: critical
+      condition:
+        "!!": [{ var: "metadata.PROJECT_ID" }]
+      messages:
+        pass: "Project ID provided: ${metadata.PROJECT_ID}"
+        fail: "PROJECT_ID is required for compliance reporting"
+```
+
+**Badge — display the project ID:**
+
+```yaml
+spec:
+  badges:
+    - slug: project-id
+      scope: Project
+      value: "${metadata.PROJECT_ID}"
+      condition:
+        "!!": [{ var: "metadata.PROJECT_ID" }]
+      class: information
+```
+
+**Presentation checklist — link to the security document:**
+
+```yaml
+spec:
+  presentation:
+    checklists:
+      - title: 📋 Security Evidence
+        items:
+          - label: Security validation document submitted
+            show_if: { "!!": [{ var: "metadata.SEC_DOC_URL" }] }
+            check_if: { "!!": [{ var: "metadata.SEC_DOC_URL" }] }
+          - label: "Review document: ${metadata.SEC_DOC_URL}"
+            show_if: { "!!": [{ var: "metadata.SEC_DOC_URL" }] }
+```
+
+**Tier condition — gate Gold tier on CI platform:**
+
+```yaml
+spec:
+  tiers:
+    - name: Gold
+      condition:
+        and:
+          - { ">": [{ var: rules_summary.score }, 90] }
+          - { "==": [{ var: "metadata.ci.platform" }, "github"] }
+```
+
+---
 
 ## Creating a Custom Playbook
 
@@ -233,24 +434,32 @@ This command will prompt you for basic information (name, slug, etc.) and genera
 
 ## Example Playbook
 
-The following example shows a simplified playbook definition:
+The following example shows a minimal valid playbook definition:
 
 ```yaml
-name: Minimal Playbook
-slug: minimal
-pages:
-  - title: Compliance Overview
-    slug: index
-    sections:
-      - name: Security Checks
-        scorecards:
-          - name: no-root
-            title: Image must not run as root
-            condition:
-              "!=": [{ var: results.skopeo.platforms.0.user }, root]
-        widgets:
-          - label: Compliance Level
-            value: "{{ playbooks.0.score }}%"
+# yaml-language-server: $schema=https://trivoallan.github.io/regis/schemas/playbook/v1alpha1/playbook.schema.json
+apiVersion: regis.io/v1alpha1
+kind: Playbook
+metadata:
+  name: minimal
+  title: Minimal Playbook
+  labels:
+    app.kubernetes.io/version: "1.0.0"
+spec:
+  tiers:
+    - name: Gold
+      condition: { ">": [{ var: rules_summary.score }, 90] }
+    - name: Silver
+      condition: { ">": [{ var: rules_summary.score }, 70] }
+    - name: Bronze
+      condition: { ">": [{ var: rules_summary.score }, 50] }
+  rules:
+    - provider: oci
+      criterion: user-blacklist
+      slug: no-root
+      level: critical
+      options:
+        blacklist: [root, "0"]
 ```
 
 :::tip
@@ -268,7 +477,7 @@ Use the `evaluate` subcommand:
 regis analyze nginx:latest -o report.json
 
 # 2. Iterate on your playbook locally
-regis evaluate report.json -p my-playbook.yaml --site
+regis evaluate report.json -p my-playbook.yaml --html
 ```
 
-The `evaluate` command supports most of the reporting options found in `analyze`, including `--site`, `--theme`, and `--output-dir`.
+The `evaluate` command supports most of the reporting options found in `analyze`, including `--html` and `--output-dir`.

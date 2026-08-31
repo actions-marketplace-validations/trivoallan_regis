@@ -18,6 +18,19 @@ The fastest way to integrate `regis` is to use the official reusable GitHub
 Action. It wraps the full analysis workflow—running the scanner, uploading the
 report artifact, and posting a PR comment—into a single step.
 
+The action is published from its own repository,
+[`trivoallan/regis-action`](https://github.com/trivoallan/regis-action), and is
+versioned independently from the `regis` core. Reference it as
+`trivoallan/regis-action@v1`.
+
+:::note Migrating from `trivoallan/regis@vX`
+The action previously lived in the core repository and was referenced as
+`uses: trivoallan/regis@vX`. It has moved to
+[`trivoallan/regis-action`](https://github.com/trivoallan/regis-action).
+Replace `uses: trivoallan/regis@vX` with `uses: trivoallan/regis-action@v1`.
+The `version:` input (the `regis` Docker image tag) is unchanged.
+:::
+
 ### Permissions
 
 ```yaml
@@ -68,7 +81,7 @@ jobs:
           tags: ghcr.io/${{ github.repository }}:latest
 
       - name: Analyze with regis
-        uses: trivoallan/regis@v0.25.0
+        uses: trivoallan/regis-action@v1
         with:
           image-url: ghcr.io/${{ github.repository }}:latest
           auth: ghcr.io=${{ github.actor }}:${{ secrets.GITHUB_TOKEN }}
@@ -116,7 +129,7 @@ permissions:
 
 ### Complete Example
 
-The following example demonstrates a complete workflow that builds an image, pushes it to GHCR, and performs a security analysis.
+The following example demonstrates a complete workflow that builds an image, pushes it to GHCR, and performs a security analysis. It runs the `regis` CLI directly through the official Docker image — `regis` is distributed as a container image, not on PyPI — which gives access to flags the reusable action does not expose (such as `--meta`). If you don't need that control, prefer the [reusable action](#quick-start-with-the-reusable-action).
 
 ```yaml
 name: Build and Analyze
@@ -156,23 +169,17 @@ jobs:
           push: true
           tags: ghcr.io/${{ github.repository }}:latest
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Install regis
-        run: |
-          pip install pipenv
-          pipenv install --deploy
-
       - name: Run Analysis
         run: |
-          pipenv run regis analyze ghcr.io/${{ github.repository }}:latest \
-            --auth ghcr.io=${{ github.actor }}:${{ secrets.GITHUB_TOKEN }} \
-            --site \
-            --meta "trigger.user=${{ github.actor }}" \
-            --meta "trigger.url=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          mkdir -p reports
+          docker run --rm \
+            -v "$PWD/reports:/home/regis/reports" \
+            ghcr.io/trivoallan/regis:latest \
+            analyze ghcr.io/${{ github.repository }}:latest \
+              --auth ghcr.io=${{ github.actor }}:${{ secrets.GITHUB_TOKEN }} \
+              --html \
+              --meta "trigger.user=${{ github.actor }}" \
+              --meta "trigger.url=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
 
       - name: Upload Report
         uses: actions/upload-artifact@v4
@@ -180,6 +187,9 @@ jobs:
           name: regis-security-report
           path: reports/
 ```
+
+The `--html` flag writes a self-contained `report.html` (alongside `report.json`)
+into the `reports/` tree, ready to download from the workflow run.
 
 ## Publishing to GitHub Pages
 
@@ -213,7 +223,7 @@ deploy:
 ```
 
 :::important
-To use this job, update your `Run Analysis` step to use `--site` and ensure you use `actions/upload-pages-artifact` instead of `upload-artifact` in the `build-and-analyze` job.
+To use this job, ensure your `Run Analysis` step uses `--html` and that you use `actions/upload-pages-artifact` (pointing at the directory containing `report.html`) instead of `upload-artifact` in the `build-and-analyze` job.
 :::
 
 ```yaml
@@ -260,47 +270,6 @@ regis analyze <image-url> \
   --meta "trigger.url=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
 ```
 
-## Posting Results to Pull Requests
-
-After running the analysis, you can post the results directly to a Pull Request
-as a comment using the `github update-pr` command:
-
-```yaml
-- name: Post analysis results to PR
-  if: github.event_name == 'pull_request'
-  env:
-    GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-  run: |
-    regis github update-pr \
-      --report reports/report.json \
-      --report-url "${{ steps.pages.outputs.page_url }}" \
-      --pr-url "${{ github.event.pull_request.html_url }}"
-```
-
-The command will:
-
-- Post a summary comment with the playbook score, tier, and vulnerability counts.
-- Include a link to the full HTML report.
-- Apply any labels defined in the playbook.
-- **Update** the existing comment on re-runs instead of creating duplicates.
-
-### CLI reference
-
-```bash
-regis github update-pr \
-  --report <path-to-report.json> \
-  --report-url <url-to-html-report> \
-  --pr-url <github-pr-url> \
-  --token <github-token>  # or set GITHUB_TOKEN env var
-```
-
-| Option         | Description                                                   |
-| -------------- | ------------------------------------------------------------- |
-| `--report`     | Path to the `report.json` file produced by `regis analyze`    |
-| `--report-url` | URL where the HTML report is hosted (artifact, Pages, etc.)   |
-| `--pr-url`     | Full GitHub PR URL (`https://github.com/owner/repo/pull/42`)  |
-| `--token`      | GitHub token — also reads `GITHUB_TOKEN` environment variable |
-
 ## Viewing Reports
 
-When using the `--site` flag, `regis` generates a full HTML site in the `reports/` directory. By uploading this directory as a workflow artifact (as shown in the example), you can download and view the interactive reports directly from the GitHub Actions run page.
+When using the `--html` flag, `regis` writes a self-contained `report.html` into the `reports/` directory. By uploading this directory as a workflow artifact (as shown in the example), you can download and open the report directly from the GitHub Actions run page — no server required.

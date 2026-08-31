@@ -1,0 +1,56 @@
+name: CI / Image Size
+
+# Per-variant ceilings. See docs/superpowers/specs/2026-05-31-image-size-round-3-design.md
+# for the size breakdown rationale.
+
+on:
+  pull_request:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - pyproject.toml
+      - uv.lock
+      - .github/workflows/ci-image-size.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  image-size:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: slim
+            ceiling: 200MB
+          - variant: full
+            ceiling: 520MB
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
+
+      - name: Build image (${{ matrix.variant }})
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
+        with:
+          context: .
+          load: true
+          tags: regis:size-check-${{ matrix.variant }}
+          build-args: |
+            VARIANT=${{ matrix.variant }}
+          cache-from: type=gha,scope=${{ matrix.variant }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.variant }}
+
+      - name: Enforce size limit (${{ matrix.variant }} ≤ ${{ matrix.ceiling }})
+        uses: wemake-services/docker-image-size-limit@f5970eb0c2180ac296475bfd22c5a58955370051 # 2.2.0
+        with:
+          image: regis:size-check-${{ matrix.variant }}
+          size: ${{ matrix.ceiling }}
+          show_current_size: true

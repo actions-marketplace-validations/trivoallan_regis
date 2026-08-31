@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import json
 import logging
-import webbrowser
 from datetime import datetime
 from importlib import resources
 from pathlib import Path
 from typing import Any
 
 import click
-import jsonschema
+
+from regis.core.domain.errors import PlaybookError
+from regis.core.model.report import REPORT_SCHEMA_VERSION  # re-export for back-compat
+
+__all__ = ["REPORT_SCHEMA_VERSION"]
 
 logger = logging.getLogger(__name__)
 
@@ -51,14 +54,31 @@ def format_output_path(template: str, report: dict[str, Any], fmt: str) -> Path:
     return Path(resolved)
 
 
+def _quiet() -> bool:
+    """Return True when --quiet was set on the current Click context."""
+    ctx = click.get_current_context(silent=True)
+    return bool(ctx and ctx.obj and ctx.obj.get("quiet"))
+
+
+def _echo_info(msg: str, **kwargs) -> None:
+    """click.echo wrapper that respects the active --quiet flag."""
+    if not _quiet():
+        click.echo(msg, **kwargs)
+
+
+def _echo_progress(msg: str) -> None:
+    """Progress sink for the core playbook runner — echoes to stderr."""
+    _echo_info(msg, err=True)
+
+
 def write_report(
     dir_tmpl: str,
     file_tmpl: str,
     report: dict[str, Any],
     fmt: str,
     rendered: str,
-) -> None:
-    """Write the rendered report to disk, or fallback if permissions fail."""
+) -> Path:
+    """Write the rendered report to disk (or a cwd fallback); return the path written."""
     out_dir = format_output_path(dir_tmpl, report, fmt)
     out_file = format_output_path(file_tmpl, report, fmt)
     out_path = (out_dir / out_file).resolve()
@@ -66,16 +86,19 @@ def write_report(
     try:
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(rendered, encoding="utf-8")
-        click.echo(f"  Report ({fmt}) written to {out_path}", err=True)
+        _echo_info(f"  Report ({fmt}) written to {out_path}", err=True)
+        return out_path
     except PermissionError as exc:
         fallback_path = Path.cwd() / f"report.{fmt}"
+        # Permission warning is non-fatal but actionable — keep it visible.
         click.echo(
             f"  Warning: Failed to write to {out_path} ({exc}). Trying fallback to {fallback_path}",
             err=True,
         )
         try:
             fallback_path.write_text(rendered, encoding="utf-8")
-            click.echo(f"  Report ({fmt}) written to {fallback_path}", err=True)
+            _echo_info(f"  Report ({fmt}) written to {fallback_path}", err=True)
+            return fallback_path
         except PermissionError as inner_exc:
             raise click.ClickException(
                 f"Failed to write report: Permission denied for both {out_path} and fallback."
@@ -117,131 +140,115 @@ def run_playbooks(
     formats: list[str],
     show_rules: bool = False,
 ) -> dict[str, Any]:
-    """Load and evaluate playbooks against an analysis report."""
-    from regis.playbook.engine import evaluate, load_playbook
+    """Load and evaluate playbooks against an analysis report.
 
-    playbook_results = []
-    if not playbook_paths:
-        import importlib.resources
+    Delegates to the click-free core implementation and translates
+    :class:`~regis.core.domain.errors.PlaybookError` into
+    ``click.ClickException`` at the CLI boundary.
+    """
+    from regis.core.application.playbook_runner import run_playbooks as _core_run
 
-        default_pb = importlib.resources.files("regis") / "playbooks" / "default.yaml"
-        if default_pb.is_file():
-            playbook_paths = (str(default_pb),)
+    try:
+        return _core_run(
+            playbook_paths,
+            analysis_report,
+            show_rules=show_rules,
+            on_progress=_echo_progress,
+        )
+    except PlaybookError as exc:
+        raise click.ClickException(str(exc)) from exc
 
-    if playbook_paths:
-        for pb_path in playbook_paths:
-            is_remote = isinstance(pb_path, str) and (
-                pb_path.startswith("http://") or pb_path.startswith("https://")
-            )
-            action = "Downloading" if is_remote else "Evaluating"
-            click.echo(f"  {action} playbook: {pb_path}...", err=True)
-            pb_def = load_playbook(pb_path)
-            pb_result = evaluate(
-                pb_def, analysis_report, source_name=Path(pb_path).stem
-            )
-            playbook_results.append(pb_result)
 
-            if "html" not in formats or len(formats) > 1:
-                summary_parts = []
-                for section in pb_result.get("sections", []):
-                    for lv_name, stats in section.get("levels_summary", {}).items():
-                        summary_parts.append(
-                            f"{lv_name}: {stats['passed']}/{stats['total']}"
-                        )
+def ensure_schema_version(report: dict[str, Any]) -> dict[str, Any]:
+    """Stamp `schemaVersion` on a report if absent. Backfills legacy reports.
 
-                summary_str = " · ".join(summary_parts)
-                rs = pb_result.get("rules_summary", {})
-                passed_rules = rs.get("passed", [])
-                total_rules = rs.get("total", [])
-                passed_count = (
-                    len(passed_rules)
-                    if isinstance(passed_rules, list)
-                    else passed_rules
-                )
-                total_count = (
-                    len(total_rules) if isinstance(total_rules, list) else total_rules
-                )
-                rules_score = rs.get("score", pb_result["score"])
-                click.echo(
-                    f"    {summary_str} "
-                    f"({passed_count}/{total_count} rules passed, "
-                    f"{rules_score}%)\n",
-                    err=True,
-                )
-
-                if show_rules and pb_result.get("rules"):
-                    click.echo("    Rules Evaluation Summary:", err=True)
-                    for r in pb_result["rules"]:
-                        icon = "✅" if r["passed"] else "❌"
-                        if r["status"] == "incomplete":
-                            icon = "⚠️"
-                        click.echo(f"      {icon} [{r['slug']}] {r['message']}")
-                    click.echo("", err=True)
-
-    final_report = {**analysis_report}
-    if playbook_results:
-        final_report["playbooks"] = playbook_results
-        final_report["playbook"] = playbook_results[0]
-
-    all_links = []
-    for pb_res in playbook_results:
-        for link_def in pb_res.get("links", []):
-            if link_def not in all_links:
-                all_links.append(link_def)
-
-    if all_links:
-        final_report["links"] = all_links
-
-    return final_report
+    Mutates `report` in place and returns it. Existing values are preserved so a
+    future report carrying a higher version is never silently downgraded.
+    """
+    report.setdefault("schemaVersion", REPORT_SCHEMA_VERSION)
+    return report
 
 
 def validate_report(report: dict[str, Any]) -> None:
-    """Validate a final report against its schema."""
-    from referencing import Registry, Resource
+    """Validate a final report against its schema.
 
-    schemas_dir = resources.files("regis.schemas")
-    registry = Registry()
-    report_schema = None
-    base_uri = "https://trivoallan.github.io/regis/schemas/"
+    Delegates to the click-free core implementation and translates
+    :class:`~regis.core.domain.errors.PlaybookError` into
+    ``click.ClickException`` at the CLI boundary.
+    """
+    from regis.core.application.playbook_runner import validate_report as _core_validate
 
-    def _get_all_schemas(node: Any, prefix: str = "") -> list[tuple[str, Any]]:
-        found = []
-        for item in node.iterdir():
-            rel_path = f"{prefix}/{item.name}" if prefix else item.name
-            if item.is_dir():
-                found.extend(_get_all_schemas(item, rel_path))
-            elif item.name.endswith(".json"):
-                found.append((rel_path, item))
-        return found
+    try:
+        _core_validate(report)
+    except PlaybookError as exc:
+        raise click.ClickException(str(exc)) from exc
 
-    for rel_path, schema_file in _get_all_schemas(schemas_dir):
-        schema_data = json.loads(schema_file.read_text(encoding="utf-8"))
-        resource = Resource.from_contents(schema_data)
 
-        registry = registry.with_resource(uri=rel_path, resource=resource)
-        registry = registry.with_resource(uri=schema_file.name, resource=resource)
-        registry = registry.with_resource(uri=base_uri + rel_path, resource=resource)
-        registry = registry.with_resource(
-            uri=base_uri + schema_file.name, resource=resource
-        )
+def _verdict_markdown(report: dict[str, Any]) -> list[str]:
+    """Render the verdict header (tier · score, badges, failed rules) as md lines."""
+    from regis.core.domain.playbook.verdict import (
+        badge_emoji,
+        build_verdict,
+        format_counts,
+        tier_label,
+    )
 
-        if "$id" in schema_data:
-            registry = registry.with_resource(uri=schema_data["$id"], resource=resource)
+    v = build_verdict(report)
+    if not v.evaluated:
+        return []
 
-        if schema_file.name == "report.schema.json":
-            report_schema = schema_data
+    lines = [f"## {tier_label(v.tier, v.tier_icon)} · {v.score}/100", ""]
+    lines += [f"**{format_counts(v)}**", ""]
 
-    if report_schema:
-        from jsonschema.validators import validator_for
+    if v.badges:
+        lines += [" · ".join(f"{badge_emoji(b.klass)} {b.label}" for b in v.badges), ""]
 
-        try:
-            validator_cls = validator_for(report_schema)
-            validator = validator_cls(report_schema, registry=registry)
-            validator.validate(instance=report)
-        except jsonschema.ValidationError as exc:
-            raise click.ClickException(
-                f"Report schema validation failed: {exc.message}"
-            ) from exc
+    if v.failures or v.incompletes:
+
+        def _cell(value: str) -> str:
+            # Rule messages are free-form interpolated text; escape pipes and
+            # collapse newlines so a row never breaks the table.
+            return value.replace("|", "\\|").replace("\n", " ")
+
+        lines += ["| | Rule | Level | Result |", "| --- | --- | --- | --- |"]
+        for f in v.failures:
+            lines.append(
+                f"| ✗ | {_cell(f.slug)} | {_cell(f.level)} | {_cell(f.message)} |"
+            )
+        for i in v.incompletes:
+            lines.append(
+                f"| ⚠ | {_cell(i.slug)} | {_cell(i.level)} | {_cell(i.message)} |"
+            )
+        lines.append("")
+
+    return lines
+
+
+def _render_markdown(report: dict[str, Any]) -> str:
+    """Render a Markdown summary from a regis report dict."""
+    request = report.get("request", {})
+    image_ref = request.get("image_ref") or (
+        f"{request.get('registry', '')}/{request.get('repository', '')}:{request.get('tag', '')}"
+    )
+    lines: list[str] = [f"# {image_ref}", ""]
+    lines += _verdict_markdown(report)
+
+    timestamp = request.get("timestamp") or report.get("timestamp")
+    if timestamp:
+        lines += [f"**Analysis date:** {timestamp}", ""]
+
+    playbooks = report.get("playbooks", [])
+    if playbooks:
+        lines += ["## Playbook results", ""]
+        lines += ["| Playbook | Verdict | Failing rules |", "| --- | --- | --- |"]
+        for pb in playbooks:
+            name = pb.get("name", "")
+            verdict = pb.get("verdict", "")
+            failing = sum(1 for r in pb.get("rules", []) if r.get("result") is False)
+            lines.append(f"| {name} | {verdict} | {failing} |")
+        lines.append("")
+
+    return "\n".join(lines)
 
 
 def render_and_save_reports(
@@ -251,102 +258,93 @@ def render_and_save_reports(
     output_dir_template: str | None,
     theme: str,
     pretty: bool,
-    base_url: str = "/",
-    open_browser: bool = False,
-) -> None:
-    """Render and save reports in requested formats."""
+    sections: str = "all",
+) -> list[Path]:
+    """Render and save reports in requested formats; return the written paths."""
+    paths: list[Path] = []
     for fmt in formats:
         if fmt == "html":
-            from regis.report.docusaurus import build_report_site
+            from regis.adapters.driven.report.html import render_html_single
 
-            out_dir = format_output_path(output_dir_template or ".", report, "json")
-
-            try:
-                build_report_site(
+            rendered = render_html_single(report, sections=sections)
+            file_tmpl = output_template or "report.html"
+            paths.append(
+                write_report(
+                    dir_tmpl=output_dir_template or ".",
+                    file_tmpl=file_tmpl,
                     report=report,
-                    output_dir=out_dir,
-                    base_url=base_url,
-                    pretty=pretty,
+                    fmt=fmt,
+                    rendered=rendered,
                 )
-            except RuntimeError as exc:
-                raise click.ClickException(str(exc)) from exc
-
-            click.echo(
-                f"  Report site generated at {out_dir}",
-                err=True,
             )
+        elif fmt == "md":
+            rendered = _render_markdown(report)
+            file_tmpl = output_template or "report.md"
+            paths.append(
+                write_report(
+                    dir_tmpl=output_dir_template or ".",
+                    file_tmpl=file_tmpl,
+                    report=report,
+                    fmt=fmt,
+                    rendered=rendered,
+                )
+            )
+        elif fmt == "sarif":
+            from regis.adapters.driven.report.sarif import render_sarif
 
-            if open_browser:
-                import http.server
-                import socket
-                import socketserver
-
-                index_file = out_dir / "index.html"
-                if not index_file.exists():
-                    click.echo(
-                        f"  Warning: Could not find index.html at {out_dir}. Browser not opened.",
-                        err=True,
-                    )
-                    return
-
-                with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-                    s.bind(("", 0))
-                    port = s.getsockname()[1]
-
-                url = f"http://localhost:{port}"
-                click.echo(f"  Starting local server at {url}", err=True)
-                click.echo("  Press Ctrl+C to stop serving.", err=True)
-
-                class ReportHandler(http.server.SimpleHTTPRequestHandler):
-                    """Serve the generated report directory over HTTP for local preview."""
-
-                    def __init__(self, *args, directory=str(out_dir), **kwargs):
-                        super().__init__(*args, directory=directory, **kwargs)
-
-                with socketserver.TCPServer(("", port), ReportHandler) as httpd:
-                    webbrowser.open(url)
-                    try:
-                        httpd.serve_forever()
-                    except KeyboardInterrupt:
-                        click.echo("\n  Stopping server...", err=True)
-                        httpd.shutdown()
+            rendered = render_sarif(report)
+            file_tmpl = output_template or "report.sarif"
+            paths.append(
+                write_report(
+                    dir_tmpl=output_dir_template or ".",
+                    file_tmpl=file_tmpl,
+                    report=report,
+                    fmt=fmt,
+                    rendered=rendered,
+                )
+            )
         else:
             indent = 2 if pretty else None
             rendered = json.dumps(report, indent=indent, ensure_ascii=False)
             file_tmpl = output_template or f"report.{fmt}"
-            write_report(
-                dir_tmpl=output_dir_template or ".",
-                file_tmpl=file_tmpl,
-                report=report,
-                fmt=fmt,
-                rendered=rendered,
+            paths.append(
+                write_report(
+                    dir_tmpl=output_dir_template or ".",
+                    file_tmpl=file_tmpl,
+                    report=report,
+                    fmt=fmt,
+                    rendered=rendered,
+                )
             )
+    return paths
 
 
-def render_mr_templates(
+def render_presentation_templates(
     report: dict[str, Any], output_dir_template: str | None
 ) -> None:
-    """Execute Cookiecutter templates for Merge Requests."""
+    """Execute Cookiecutter templates surfaced by playbook presentation directives."""
     playbooks = report.get("playbooks", [])
-    valid_mr_templates = []
+    valid_templates = []
     for pb in playbooks:
-        for tmpl in pb.get("mr_templates", []):
-            if tmpl not in valid_mr_templates:
-                valid_mr_templates.append(tmpl)
+        for tmpl in pb.get("templates", []):
+            if tmpl not in valid_templates:
+                valid_templates.append(tmpl)
 
-    if valid_mr_templates:
+    if valid_templates:
         try:
             from cookiecutter.main import cookiecutter
         except ImportError:
             click.echo(
-                "  Warning: cookiecutter not found. Cannot evaluate mr_templates.",
+                "  Warning: cookiecutter not found. Cannot evaluate presentation templates.",
                 err=True,
             )
         else:
-            for tmpl_def in valid_mr_templates:
+            for tmpl_def in valid_templates:
                 tmpl_url = tmpl_def.get("url")
+                tmpl_pkg = tmpl_def.get("package")
                 tmpl_dir = tmpl_def.get("directory")
-                click.echo(f"  Rendering MR template: {tmpl_url}...", err=True)
+                label = tmpl_url or tmpl_pkg
+                click.echo(f"  Rendering presentation template: {label}...", err=True)
                 try:
                     out_dir = format_output_path(
                         output_dir_template or ".", report, "json"
@@ -359,12 +357,20 @@ def render_mr_templates(
                         "output_dir": str(out_dir),
                         "overwrite_if_exists": True,
                     }
-                    if tmpl_dir:
-                        kwargs["directory"] = tmpl_dir
 
-                    cookiecutter(tmpl_url, **kwargs)
+                    if tmpl_pkg:
+                        # Packaged template: resolve to a local path so Cookiecutter
+                        # renders in-place (no git clone / network access).
+                        base = resources.files(tmpl_pkg)
+                        template_arg = str(base / tmpl_dir) if tmpl_dir else str(base)
+                    else:
+                        template_arg = tmpl_url
+                        if tmpl_dir:
+                            kwargs["directory"] = tmpl_dir
+
+                    cookiecutter(template_arg, **kwargs)
                 except Exception as exc:
                     click.echo(
-                        f"  Warning: Failed to render template '{tmpl_url}': {exc}",
+                        f"  Warning: Failed to render template '{label}': {exc}",
                         err=True,
                     )

@@ -18,28 +18,32 @@ The default playbook categorizes reports into one of three tiers based on the ov
 
 ## Default Rules
 
-Rules are evaluated automatically based on which analyzers are present in the report. Custom rule instances can override defaults or add new checks.
+The default playbook declares the rules listed below. Only these rules are evaluated; there is no implicit inheritance of analyzer defaults.
 
 ### Critical
 
 Failing any critical rule blocks the image from reaching a Gold or Silver tier.
 
-| Slug                        | Provider | Description                                                                          |
-| :-------------------------- | :------- | :----------------------------------------------------------------------------------- |
-| `registry-domain-whitelist` | `core`   | Image must originate from a trusted registry (docker.io, quay.io, ghcr.io, ghcr.io). |
-| `no-root`                   | `skopeo` | Image must not be configured to run as the `root` user.                              |
-| `cve-critical`              | `trivy`  | No `CRITICAL` CVEs allowed (max: 0).                                                 |
+| Slug                        | Provider  | Description                                                                                       |
+| :-------------------------- | :-------- | :------------------------------------------------------------------------------------------------ |
+| `registry-domain-whitelist` | `core`    | Image must originate from a trusted registry (docker.io, registry-1.docker.io, quay.io, ghcr.io). |
+| `no-root`                   | `oci`     | Image must not be configured to run as the `root` user.                                           |
+| `verified-secrets`          | `secrets` | No verified, active credentials may be embedded in the image.                                     |
+| `cve-critical`              | `cve`     | No `CRITICAL` CVEs allowed (max: 0).                                                              |
 
 ### Warning
 
 Warning-level failures reduce the compliance score but do not block promotion on their own.
 
-| Slug            | Provider       | Description                                      |
-| :-------------- | :------------- | :----------------------------------------------- |
-| `cve-high`      | `trivy`        | No more than 10 `HIGH` CVEs.                     |
-| `cve-fixable`   | `trivy`        | No unpatched CVEs with an available fix.         |
-| `has-sbom`      | `sbom`         | Image must provide a Software Bill of Materials. |
-| `scorecard-min` | `scorecarddev` | OpenSSF Scorecard score must be ≥ 5.0.           |
+| Slug             | Provider       | Description                                      |
+| :--------------- | :------------- | :----------------------------------------------- |
+| `cve-high`       | `cve`          | No more than 10 `HIGH` CVEs.                     |
+| `cve-fixable`    | `cve`          | No unpatched CVEs with an available fix.         |
+| `has-sbom`       | `sbom`         | Image must provide a Software Bill of Materials. |
+| `scorecard-min`  | `scorecarddev` | OpenSSF Scorecard score must be ≥ 5.0.           |
+| `dockle-fatal`   | `dockle`       | No `FATAL` Dockle findings.                      |
+| `hadolint-error` | `hadolint`     | No `error`-level Hadolint findings.              |
+| `secret-scan`    | `secrets`      | No secrets detected (verified or not).           |
 
 ### Info
 
@@ -48,7 +52,7 @@ Informational checks that surface hygiene issues without impacting the tier.
 | Slug        | Provider    | Description                            |
 | :---------- | :---------- | :------------------------------------- |
 | `age`       | `freshness` | Image should be less than 90 days old. |
-| `no-latest` | `skopeo`    | Image tag must not be `latest`.        |
+| `no-latest` | `oci`       | Image tag must not be `latest`.        |
 
 ## Default Badges
 

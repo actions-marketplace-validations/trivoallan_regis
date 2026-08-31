@@ -13,6 +13,7 @@ node_modules/
 
 # Testing
 .pytest_cache/
+.mypy_cache/
 .coverage
 coverage.xml
 htmlcov/
@@ -28,11 +29,19 @@ htmlcov/
 # OMC state
 .omc/
 
+# Planning & internal notes (not for public repo)
+thoughts/
+
+# Claude AI worktrees
+.claude/worktrees/
+
 # Reports
 /reports
 
 # Docusaurus
 .docusaurus
+# GitHub Pages assembly (built in CI, never committed)
+_site/
 regis-archive-ui/
 
 # Dashboard
@@ -40,4 +49,32 @@ apps/dashboard/static/archive
 regis/dashboard_assets
 
 # Generated docs (built at deploy time by cd-docs workflow)
-docs/website/docs/whats-new.md
+docs/website/docs/whats-new.md.worktrees/
+
+.worktrees
+.claude/worktrees
+
+# ── GSD baseline (auto-generated) ──
+.gsd
+.gsd-id
+.mcp.json
+.bg-shell/
+Thumbs.db
+*.swo
+*~
+*.code-workspace
+.env
+.env.*
+!.env.example
+.next/
+*.pyc
+venv/
+target/
+vendor/
+*.log
+coverage/
+.cache/
+tmp/
+
+coverage.json
+.superpowers/

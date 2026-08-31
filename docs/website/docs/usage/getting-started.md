@@ -10,10 +10,10 @@ sidebar_position: 1
 
 ### Docker (Recommended)
 
-The easiest way to use `regis` without managing local dependencies is to use the official Docker image. It comes pre-packaged with Skopeo, Trivy, Hadolint, and Dockle.
+The easiest way to use `regis` without managing local dependencies is to use the official Docker image. It comes pre-packaged with regctl, grype, syft, trufflehog, Hadolint, and Dockle.
 
 ```bash
-docker run --rm trivoallan/regis --help
+docker run --rm ghcr.io/trivoallan/regis --help
 ```
 
 ### Local Installation
@@ -23,44 +23,47 @@ docker run --rm trivoallan/regis --help
 The requirements depend on whether you use the Docker image or install the tool locally.
 
 - **Core Requirement**:
-  - **Skopeo**: Essential for multi-architecture registry inspection and metadata extraction.
+  - **regctl**: Essential for multi-architecture registry inspection and metadata extraction.
 - **Optional [Analyzers](../concepts/analyzers.md)**:
-  - **Trivy**: Required for vulnerability scanning and SBOM generation.
+  - **grype**: Required for vulnerability (CVE) scanning.
+  - **syft**: Required for SBOM generation.
+  - **trufflehog**: Required for embedded secret detection.
   - **Hadolint**: Required for Dockerfile linting.
   - **Dockle**: Required for container image security linting.
 
+Install the `regis` CLI from source with **[uv](https://docs.astral.sh/uv/)**:
+
 ```bash
-pip install regis
+uv tool install git+https://github.com/trivoallan/regis.git
 ```
 
 :::tip
-For developers wanting to contribute to the project, use **Pipenv**:
-`pipenv install --dev`
+For developers wanting to contribute to the project, use **[uv](https://docs.astral.sh/uv/)**:
+`uv sync`
 :::
 
 ## GitHub Repository Configuration
 
-If you plan to use automated documentation snapshots or the archive feature on a GitHub repository with protected branches, ensure that the **"Allow auto-merge"** option is enabled in your repository's general settings. This allows the automated workflows to synchronize documentation safely without manual intervention on every update. See the [GitHub Actions integration guide](./integrations/github.md) for more details.
+If you plan to use automated documentation snapshots on a GitHub repository with protected branches, ensure that the **"Allow auto-merge"** option is enabled in your repository's general settings. This allows the automated workflows to synchronize documentation safely without manual intervention on every update. See the [GitHub Actions integration guide](./integrations/github.md) for more details.
 
 ## Your First Analysis
 
 Run your first analysis against a public image to see Regis in action:
 
 ```bash
-regis analyze alpine:latest --evaluate --site --open
+regis analyze alpine:latest --evaluate --html
 ```
 
 This command:
 
 - Runs all built-in [analyzers](../concepts/analyzers.md) against the `alpine:latest` image
 - Evaluates results against the default [playbook](../concepts/playbooks.md)
-- Generates an interactive HTML [report](../concepts/reports.md) and opens it in your browser
+- Writes a self-contained `report.html` you can open in any browser
 
-You'll see a dashboard with a compliance score, vulnerability findings, best practice checks, and image metadata. See [Scoring](../concepts/scoring.md) to understand how scores are calculated.
+Open the generated `report.html` to see a compliance score, vulnerability findings, best practice checks, and image metadata. See [Scoring](../concepts/scoring.md) to understand how scores are calculated.
 
 **Next steps:**
 
 - Define custom rules: [Custom Playbooks](./custom-playbook.md)
 - Integrate into your workflow: [CI/CD Integration](./integrations/github.md)
-- Track changes over time: [Archives](../concepts/archives.md)
 - Fine-tune behavior: [Advanced Configuration](./configuration.md)

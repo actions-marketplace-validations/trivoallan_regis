@@ -2,7 +2,7 @@ from unittest.mock import MagicMock, patch
 
 from click.testing import CliRunner
 
-from regis.cli import _format_output_path, main
+from regis.adapters.driving.cli.cli import _format_output_path, main
 
 
 def test_format_output_path_errors():
@@ -20,7 +20,7 @@ def test_write_report_permission_error():
     pass
 
 
-@patch("regis.commands.analyze._discover_analyzers")
+@patch("regis.adapters.driving.cli.commands.analyze._discover_analyzers")
 def test_list_analyzers_none(mock_discover):
     mock_discover.return_value = {}
     runner = CliRunner()
@@ -28,7 +28,7 @@ def test_list_analyzers_none(mock_discover):
     assert "No analyzers found." in result.output
 
 
-@patch("regis.commands.check.version")
+@patch("regis.adapters.driving.cli.commands.check.version")
 def test_version_cmd(mock_version):
     mock_version.return_value = "1.2.3"
     runner = CliRunner()
@@ -40,14 +40,14 @@ def test_bootstrap_no_cookiecutter():
     with patch.dict("sys.modules", {"cookiecutter.main": None}):
         runner = CliRunner()
         # We need a path that exists for template_path
-        result = runner.invoke(main, ["bootstrap", "archive", ".", "--no-input"])
+        result = runner.invoke(main, ["bootstrap", "playbook", ".", "--no-input"])
         assert "cookiecutter not found" in result.output
 
 
-@patch("regis.commands.analyze.RegistryClient")
-@patch("regis.commands.analyze._discover_analyzers")
+@patch("regis.adapters.driving.cli.commands.analyze.RegistryClient")
+@patch("regis.adapters.driving.cli.commands.analyze._discover_analyzers")
 def test_analyze_schema_validation_error(mock_discover, mock_client):
-    from regis.analyzers.base import BaseAnalyzer
+    from regis.core.domain.analyzers.base import BaseAnalyzer
 
     runner = CliRunner()
     with runner.isolated_filesystem():
@@ -55,7 +55,9 @@ def test_analyze_schema_validation_error(mock_discover, mock_client):
         import jsonschema
 
         # Patch BaseAnalyzer.validate to avoid hitting the mock early
-        with patch("regis.analyzers.base.BaseAnalyzer.validate", return_value=None):
+        with patch(
+            "regis.core.domain.analyzers.base.BaseAnalyzer.validate", return_value=None
+        ):
             with patch("jsonschema.validators.validator_for") as mock_val_for:
                 mock_v_inst = MagicMock()
                 mock_v_inst.validate.side_effect = jsonschema.ValidationError(
@@ -66,11 +68,11 @@ def test_analyze_schema_validation_error(mock_discover, mock_client):
                 # Analyzer should return VALID data so it passes its own validation
                 class ValidDummy(BaseAnalyzer):
                     name = "dummy"
-                    schema_file = "skopeo.schema.json"  # Use an existing schema
+                    schema_file = "analyzer/oci.schema.json"  # Use an existing schema
 
                     def analyze(self, *args, **kwargs):
                         return {
-                            "analyzer": "skopeo",
+                            "analyzer": "oci",
                             "repository": "r",
                             "tag": "t",
                             "platforms": [],
@@ -83,15 +85,12 @@ def test_analyze_schema_validation_error(mock_discover, mock_client):
                     "Report schema validation failed: Failing validation"
                     in result.output
                 )
-                # 原则上，代码本身不应该被修改。
-                #    in result.output
-                # )
 
 
-@patch("regis.commands.analyze.RegistryClient")
-@patch("regis.commands.analyze._discover_analyzers")
+@patch("regis.adapters.driving.cli.commands.analyze.RegistryClient")
+@patch("regis.adapters.driving.cli.commands.analyze._discover_analyzers")
 def test_analyze_all_failed(mock_discover, mock_client):
-    from regis.analyzers.base import BaseAnalyzer
+    from regis.core.domain.analyzers.base import BaseAnalyzer
 
     class Fail(BaseAnalyzer):
         def analyze(self, *args):
@@ -103,7 +102,10 @@ def test_analyze_all_failed(mock_discover, mock_client):
     # To hit line 340, we'd need reports to be empty.
     # We can achieve this by having no analyzers discovered or all skipped.
     runner = CliRunner()
-    with patch("regis.commands.analyze._discover_analyzers", return_value={}):
+    with patch(
+        "regis.adapters.driving.cli.commands.analyze._discover_analyzers",
+        return_value={},
+    ):
         result = runner.invoke(main, ["analyze", "nginx:latest"])
         assert result.exit_code != 0
         assert "No analyzers found" in result.output

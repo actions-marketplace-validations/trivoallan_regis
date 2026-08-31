@@ -5,63 +5,106 @@ tags:
   - rules
 ---
 
-# Playbook Customisation
+# Playbook customisation
 
-Playbooks allow you to define your own security policies and customize the structure of your reports. While the [Default Playbook](../reference/playbooks/default/index.md) covers many best practices, you may want to create a custom one tailored to your organization's specific needs.
+Playbooks let you define your own security policies and customise the structure of your reports.
+While the [Default Playbook](../reference/playbooks/default/index.md) covers many best practices,
+you may want to create one tailored to your organisation's needs.
 
-## 1. Bootstrapping a Playbook
+## Bootstrap a skeleton
 
-The easiest way to start is by using the `bootstrap` command. This creates a new directory with a skeleton playbook and necessary configuration files.
+The fastest way to start is to scaffold a minimal skeleton with the `bootstrap`
+command, then edit it to match your policy:
 
 ```bash
 regis bootstrap playbook my-security-policy
 ```
 
-This command will prompt you for:
+This creates a `my-security-policy/` directory with a `playbook.yaml` stub. The command prompts
+you for:
 
-- **Name**: The display name of your playbook (e.g., "Corporate Security Policy").
-- **Slug**: A unique identifier used for file generation (e.g., `corp-security`).
+- **Name**: The display name of your playbook (for example, "Corporate Security Policy").
+- **Slug**: A short identifier used for file generation (for example, `corp-security`).
 
-## 2. Understanding the Structure
+---
 
-A basic playbook (`playbook.yaml`) looks like this:
+## Understand the playbook structure
+
+A minimal playbook uses the Kubernetes-style envelope (`apiVersion`/`kind`/`metadata`/`spec`). Each rule binds a provider criterion by slug:
 
 ```yaml
-name: My Security Policy
-slug: corp-security
-sections:
-  - name: Critical Checks
-    scorecards:
-      - name: no-root
-        title: Image must not run as root
-        condition:
-          "!=": [{ var: results.skopeo.platforms.0.user }, root]
+# yaml-language-server: $schema=https://trivoallan.github.io/regis/schemas/playbook/v1alpha1/playbook.schema.json
+apiVersion: regis.io/v1alpha1
+kind: Playbook
+metadata:
+  name: my-security-policy # machine id — RFC 1123 DNS label
+  title: My Security Policy # display name
+  labels:
+    app.kubernetes.io/version: "1.0.0"
+
+spec:
+  tiers:
+    - name: Gold
+      condition: { ">": [{ var: rules_summary.score }, 90] }
+    - name: Silver
+      condition: { ">": [{ var: rules_summary.score }, 70] }
+
+  rules:
+    - provider: cve
+      criterion: cve-count
+      slug: cve-critical
+      level: critical
+      options:
+        level: critical
+        max_count: 0
+
+    - provider: hadolint
+      criterion: severity-count
+      slug: hadolint-errors
+      level: warning
+      options:
+        level: error
+        max_count: 0
 ```
 
-- **Scorecards**: Individual rules tied to a **condition**.
-- **Conditions**: Logic defined using [JSON Logic](https://jsonlogic.com/). They evaluate against the raw analysis data.
-- **Results Path**: Data is accessed via dot-notation (e.g., `results.trivy.critical_count`).
+Key concepts:
 
-## 3. Running your Playbook
+- **Rules** (under `spec.rules`): Each rule binds a provider criterion (`criterion:`) with a
+  unique `slug`, a `level` that affects scoring, and provider-specific `options`.
+- **Tiers** (under `spec.tiers`): Named compliance levels resolved from `rules_summary.score`
+  using JSON Logic conditions.
+- **Results path**: Raw analyser data is accessible via dot-notation
+  (for example, `results.cve.critical_count`).
 
-To analyze an image using your newly created playbook, use the `--playbook` (or `-p`) flag:
+:::tip
+To migrate an existing playbook from the old `schemaVersion`/`name` format, run
+`regis playbook upgrade path/to/playbook.yaml`. See the
+[upgrade guide](../upgrade/playbook-schema-v1.md) for details.
+:::
+
+---
+
+## Run your playbook
 
 ```bash
-regis analyze nginx:latest -p my-security-policy/playbook.yaml --site
+regis analyze nginx:latest --playbook my-policy/ --html
 ```
 
-## 4. Local Iteration (Dry-run)
+## Iterate locally (dry-run)
 
-If you already have a report from a previous analysis, you can iterate on your playbook rules without re-analyzing the image:
+Iterate on rules without re-analysing the image:
 
 ```bash
-# 1. Save analysis results to a file
+# 1. Save analysis results
 regis analyze nginx:latest -o report.json
 
-# 2. Test your playbook against the saved report
-regis evaluate report.json -p my-security-policy/playbook.yaml --site
+# 2. Re-evaluate against the saved report
+regis evaluate report.json --playbook my-policy/ --html
 ```
 
 :::tip
-For a full list of available fields and advanced configurations like GitLab integration, check the [Playbook Schema Reference](../reference/schemas/playbook/definition.schema.md) and the [Playbooks](../concepts/playbooks.md).
+For the full list of available rule templates, providers, and advanced options (badges, GitLab
+checklists, inputs schema), see the
+[Playbook Schema Reference](../reference/schemas/playbook/v1alpha1/playbook.schema.md) and the
+[Playbooks concept guide](../concepts/playbooks.md).
 :::

@@ -1,19 +1,142 @@
-# Stage 1: Build the dashboard assets
-FROM node:25-slim AS frontend-builder
-RUN npm install -g pnpm@10.10.0
-WORKDIR /app
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml* ./
-COPY apps/ apps/
-COPY docs/ docs/
-RUN pnpm install --frozen-lockfile
-WORKDIR /app/apps/dashboard
-RUN pnpm run build
+# syntax=docker/dockerfile:1.26@sha256:ecfaec9ed6d810b56388c508f4121597bfbba70d41a6dfeee4d8cad5f295fc32
+ARG VARIANT=slim
 
-# Stage 2: Build the final Python image
-FROM python:3.14-slim
+# ──────────────────────────────────────────────────────────────────────────────
+# Stage 1: python-builder — compiles Python deps into a venv
+# ──────────────────────────────────────────────────────────────────────────────
+# Alpine 3.11 builder paired with Alpine 3.11 runtime — matching musl libc and
+# CPython ABIs so the venv's symlinked interpreter resolves cleanly at runtime.
+# regis requires python>=3.10 per pyproject.toml.
+FROM python:3.14-alpine@sha256:05b2b8b732ecd268fee8727a369f936f022d1321b59befd13c30ede22769dcdc AS python-builder
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+# uv binary from the official distroless image — builder stage only, never
+# shipped in the runtime image.
+COPY --from=ghcr.io/astral-sh/uv:0.11.7@sha256:240fb85ab0f263ef12f492d8476aa3a2e4e1e333f7d67fbdd923d00a506a516a /uv /usr/local/bin/uv
+
+# build-base: gcc/musl-dev for any source-wheel fallback
+# linux-headers, libffi-dev, openssl-dev: required by cffi/cryptography-style
+# C extensions if PyPI has no musl wheel for the version we resolve.
+# hadolint ignore=DL3018
+RUN apk add --no-cache build-base linux-headers libffi-dev openssl-dev
+
+# uv targets /opt/venv directly; UV_PYTHON pins the image's CPython so uv
+# does not fetch a managed interpreter (the repo's .python-version pins 3.13
+# for dev, but the image intentionally stays on the 3.11 runtime base).
+ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
+    UV_PYTHON=/usr/local/bin/python3
+ENV PATH="/opt/venv/bin:$PATH"
+
+WORKDIR /src
+COPY pyproject.toml uv.lock ./
+COPY regis/ regis/
+
+# Core install only, pinned exactly to uv.lock — the same lock pip-audit
+# scans in CI. --no-editable bakes the package into site-packages; --no-dev
+# keeps the dev dependency group out of the runtime venv.
+# The bytecode prune is defense-in-depth: uv doesn't compile .pyc by default,
+# but a build-backend hook could still leave caches behind.
+SHELL ["/bin/ash", "-o", "pipefail", "-c"]
+RUN VERSION=$(awk -F'"' '/^version = / { print $2; exit }' pyproject.toml) && \
+    SETUPTOOLS_SCM_PRETEND_VERSION="$VERSION" uv sync --locked --no-dev --no-editable && \
+    find /opt/venv -type d -name __pycache__ -prune -exec rm -rf {} + && \
+    find /opt/venv -type f -name '*.pyc' -delete
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Stage 3: tools-fetcher — downloads external analyzer binaries
+# ──────────────────────────────────────────────────────────────────────────────
+FROM curlimages/curl:8.21.0@sha256:7c12af72ceb38b7432ab85e1a265cff6ae58e06f95539d539b654f2cfa64bb13 AS tools-fetcher
+ARG TARGETARCH
+ENV HADOLINT_VERSION=2.12.0 \
+    DOCKLE_VERSION=0.4.15 \
+    REGCTL_VERSION=0.11.5 \
+    GRYPE_VERSION=0.112.0 \
+    SYFT_VERSION=1.44.0 \
+    TRUFFLEHOG_VERSION=3.95.3
+
+USER root
+WORKDIR /tools
+
+# grype (static binary)
+RUN case "$TARGETARCH" in \
+      amd64) arch="amd64" ;; \
+      arm64) arch="arm64" ;; \
+      *) echo "Unsupported TARGETARCH: $TARGETARCH" >&2; exit 1 ;; \
+    esac && \
+    curl -sSfL "https://github.com/anchore/grype/releases/download/v${GRYPE_VERSION}/grype_${GRYPE_VERSION}_linux_${arch}.tar.gz" \
+      -o /tmp/grype.tar.gz && \
+    tar -xzf /tmp/grype.tar.gz -C /tools grype && \
+    chmod +x /tools/grype && rm /tmp/grype.tar.gz
+
+# syft (static binary)
+RUN case "$TARGETARCH" in \
+      amd64) arch="amd64" ;; \
+      arm64) arch="arm64" ;; \
+      *) echo "Unsupported TARGETARCH: $TARGETARCH" >&2; exit 1 ;; \
+    esac && \
+    curl -sSfL "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_${arch}.tar.gz" \
+      -o /tmp/syft.tar.gz && \
+    tar -xzf /tmp/syft.tar.gz -C /tools syft && \
+    chmod +x /tools/syft && rm /tmp/syft.tar.gz
+
+# trufflehog (static binary)
+RUN case "$TARGETARCH" in \
+      amd64) arch="amd64" ;; \
+      arm64) arch="arm64" ;; \
+      *) echo "Unsupported TARGETARCH: $TARGETARCH" >&2; exit 1 ;; \
+    esac && \
+    curl -sSfL "https://github.com/trufflesecurity/trufflehog/releases/download/v${TRUFFLEHOG_VERSION}/trufflehog_${TRUFFLEHOG_VERSION}_linux_${arch}.tar.gz" \
+      -o /tmp/trufflehog.tar.gz && \
+    tar -xzf /tmp/trufflehog.tar.gz -C /tools trufflehog && \
+    chmod +x /tools/trufflehog && rm /tmp/trufflehog.tar.gz
+
+# Hadolint
+RUN case "$TARGETARCH" in \
+      amd64) hadolint_arch="x86_64" ;; \
+      arm64) hadolint_arch="arm64" ;; \
+      *) echo "Unsupported TARGETARCH: $TARGETARCH" >&2; exit 1 ;; \
+    esac && \
+    curl -sSfL "https://github.com/hadolint/hadolint/releases/download/v${HADOLINT_VERSION}/hadolint-Linux-${hadolint_arch}" \
+      -o /tools/hadolint && \
+    chmod +x /tools/hadolint
+
+# Dockle
+RUN case "$TARGETARCH" in \
+      amd64) dockle_arch="64bit" ;; \
+      arm64) dockle_arch="ARM64" ;; \
+      *) echo "Unsupported TARGETARCH: $TARGETARCH" >&2; exit 1 ;; \
+    esac && \
+    curl -sSfL "https://github.com/goodwithtech/dockle/releases/download/v${DOCKLE_VERSION}/dockle_${DOCKLE_VERSION}_Linux-${dockle_arch}.tar.gz" \
+      -o /tmp/dockle.tar.gz && \
+    tar -xzf /tmp/dockle.tar.gz -C /tools dockle && \
+    chmod +x /tools/dockle && \
+    rm /tmp/dockle.tar.gz
+
+# regctl (static binary; replaces skopeo for registry inspection)
+RUN case "$TARGETARCH" in \
+      amd64|arm64) regctl_arch="$TARGETARCH" ;; \
+      *) echo "Unsupported TARGETARCH: $TARGETARCH" >&2; exit 1 ;; \
+    esac && \
+    curl -sSfL "https://github.com/regclient/regclient/releases/download/v${REGCTL_VERSION}/regctl-linux-${regctl_arch}" \
+      -o /tools/regctl && \
+    chmod +x /tools/regctl
+
+USER curl_user
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Stage 4a: final-slim — minimal runtime with only regctl baked
+# ──────────────────────────────────────────────────────────────────────────────
+# Runtime base: python:3.11-alpine (round-3 task 14 — Alpine pivot).
+# Alpine's ~50 MB base + musl libc beats both python:3.11-slim (~165 MB) and
+# distroless (~80 MB but with libpython copy overhead) for this use case.
+# PyYAML, MarkupSafe, and other C-extension deps have musl wheels on PyPI;
+# the Anchore Go scanners are CGO-free and run cleanly on musl; hadolint
+# (Haskell) needs Alpine's gcompat glibc shim in the full variant.
+FROM python:3.14-alpine@sha256:05b2b8b732ecd268fee8727a369f936f022d1321b59befd13c30ede22769dcdc AS final-slim
 
 LABEL org.opencontainers.image.title="regis" \
-      org.opencontainers.image.description="Regis — Registry Scores. Container Security & Policy-as-Code Orchestration." \
+      org.opencontainers.image.description="Regis — Slim variant (scanners lazy-loaded at first use)." \
       org.opencontainers.image.url="https://github.com/trivoallan" \
       org.opencontainers.image.source="https://github.com/trivoallan/regis" \
       org.opencontainers.image.documentation="https://trivoallan.github.io/regis/" \
@@ -21,70 +144,87 @@ LABEL org.opencontainers.image.title="regis" \
       org.opencontainers.image.authors="trivoallan" \
       org.opencontainers.image.licenses="MIT"
 
-# Set environment variables
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    DEBIAN_FRONTEND=noninteractive
+    PATH="/opt/venv/bin:/usr/local/bin:$PATH" \
+    PYTHONPATH=/opt/venv/lib/python3.11/site-packages \
+    REGIS_VARIANT=slim \
+    HOME=/home/regis
 
-# Install system dependencies and analyzers
-# Consolidation and upgrade for latest security patches
-RUN apt-get update && \
-    apt-get upgrade -y && \
-    apt-get install -y --no-install-recommends \
-    curl \
-    ca-certificates \
-    gnupg \
-    skopeo \
-    git \
-    && rm -rf /var/lib/apt/lists/*
+# ca-certificates for HTTPS to registries / GitHub releases (regis bootstrap
+# tools / lazy ensure_tool fetcher uses urllib from stdlib, which honours
+# /etc/ssl/certs).
+# hadolint ignore=DL3018
+RUN apk add --no-cache ca-certificates
 
-# Create a non-root user with a home directory and ensure it's writable
-RUN groupadd -g 1001 regis && \
-    useradd -u 1001 -g regis -m -d /home/regis regis && \
-    chmod 755 /home/regis
-ENV HOME=/home/regis
+# Non-root user (uid 1001) — matches the previous image's runtime identity so
+# bind-mounts and CI cache permissions don't break.
+RUN addgroup -g 1001 regis && \
+    adduser -D -u 1001 -G regis -h /home/regis regis
 
-# Install Trivy (latest version from official install script)
-RUN curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sh -s -- -b /usr/local/bin
+COPY --from=python-builder /opt/venv /opt/venv
+COPY --from=tools-fetcher /tools/regctl /usr/local/bin/regctl
 
-# Install Hadolint
-ENV HADOLINT_VERSION="2.12.0"
-RUN arch=$(uname -m) && \
-    if [ "$arch" = "x86_64" ]; then hadolint_arch="x86_64"; else hadolint_arch="arm64"; fi && \
-    curl -sSfL "https://github.com/hadolint/hadolint/releases/download/v${HADOLINT_VERSION}/hadolint-Linux-${hadolint_arch}" -o /usr/local/bin/hadolint && \
-    chmod +x /usr/local/bin/hadolint
-
-# Install Dockle
-ENV DOCKLE_VERSION="0.4.15"
-RUN arch=$(uname -m) && \
-    if [ "$arch" = "x86_64" ]; then dockle_arch="64bit"; else dockle_arch="ARM64"; fi && \
-    curl -L -o dockle.tar.gz https://github.com/goodwithtech/dockle/releases/download/v${DOCKLE_VERSION}/dockle_${DOCKLE_VERSION}_Linux-${dockle_arch}.tar.gz && \
-    tar zxvf dockle.tar.gz dockle && \
-    mv dockle /usr/local/bin/dockle && \
-    rm dockle.tar.gz && \
-    chmod +x /usr/local/bin/dockle
-
-# Set work directory and ensure it's owned by regis
-WORKDIR /app
-RUN chown regis:regis /app && chmod 777 /app
-
-# Copy project files and ensure ownership
-COPY --chown=regis:regis . .
-
-# Copy built dashboard assets from frontend stage
-COPY --from=frontend-builder --chown=regis:regis /app/apps/dashboard/build ./regis/dashboard_assets
-
-# Install regis
-RUN git config --global --add safe.directory /app && \
-    pip install --no-cache-dir .
-
-# Healthcheck
-HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
-  CMD regis list || exit 1
-
-# Switch to non-root user
+WORKDIR /home/regis
 USER regis
 
-# Default command
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
+    CMD ["regis", "list"]
 ENTRYPOINT ["regis"]
 CMD ["--help"]
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Stage 4b: final-full — minimal runtime with all scanners baked
+# ──────────────────────────────────────────────────────────────────────────────
+FROM python:3.14-alpine@sha256:05b2b8b732ecd268fee8727a369f936f022d1321b59befd13c30ede22769dcdc AS final-full
+
+LABEL org.opencontainers.image.title="regis" \
+      org.opencontainers.image.description="Regis — Full variant (all scanners baked)." \
+      org.opencontainers.image.url="https://github.com/trivoallan" \
+      org.opencontainers.image.source="https://github.com/trivoallan/regis" \
+      org.opencontainers.image.documentation="https://trivoallan.github.io/regis/" \
+      org.opencontainers.image.vendor="trivoallan" \
+      org.opencontainers.image.authors="trivoallan" \
+      org.opencontainers.image.licenses="MIT"
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PATH="/opt/venv/bin:/usr/local/bin:$PATH" \
+    PYTHONPATH=/opt/venv/lib/python3.11/site-packages \
+    REGIS_VARIANT=full \
+    HOME=/home/regis
+
+# ca-certificates: HTTPS to registries.
+# gcompat: glibc shim for Alpine — hadolint is a Haskell-compiled binary
+# that depends on glibc's dynamic loader; gcompat provides the shim so it
+# can run on musl. Adds ~500 KB but is required for hadolint to start.
+# hadolint ignore=DL3018
+RUN apk add --no-cache ca-certificates gcompat
+
+RUN addgroup -g 1001 regis && \
+    adduser -D -u 1001 -G regis -h /home/regis regis
+
+COPY --from=python-builder /opt/venv /opt/venv
+COPY --from=tools-fetcher /tools/grype      /usr/local/bin/grype
+COPY --from=tools-fetcher /tools/syft       /usr/local/bin/syft
+COPY --from=tools-fetcher /tools/trufflehog /usr/local/bin/trufflehog
+COPY --from=tools-fetcher /tools/hadolint   /usr/local/bin/hadolint
+COPY --from=tools-fetcher /tools/dockle     /usr/local/bin/dockle
+COPY --from=tools-fetcher /tools/regctl     /usr/local/bin/regctl
+
+WORKDIR /home/regis
+USER regis
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
+    CMD ["regis", "list"]
+ENTRYPOINT ["regis"]
+CMD ["--help"]
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Final selector — picks final-slim or final-full based on VARIANT build-arg.
+# DL3006/CKV_DOCKER_7 are suppressed: `final-${VARIANT}` resolves to a local
+# build stage (final-slim or final-full above), not an external image, so the
+# "pin the tag" advice does not apply.
+# ──────────────────────────────────────────────────────────────────────────────
+# trunk-ignore(checkov/CKV_DOCKER_7,hadolint/DL3006)
+FROM final-${VARIANT} AS final

@@ -1,143 +1,112 @@
 # CLAUDE.md
 
+## Memory Bank (required)
+
+This project uses a Memory Bank in `docs/memory-bank/`. At every session start:
+
+1. Read `docs/memory-bank/RULES.md` — protocol rules (immutable).
+2. Read `docs/memory-bank/activeContext.md` and `docs/memory-bank/progress.md`.
+3. Read others as needed (`systemPatterns.md`, `techContext.md`, `productContext.md`, `projectbrief.md`).
+
+Les **specs** vivent dans `docs/superpowers/specs/`, les **plans** d'exécution dans `docs/superpowers/plans/` — jamais à la racine. Les plans sont **supprimés au merge** (squash) ; seuls specs et notes de recherche promues survivent. Taxonomie : `docs/memory-bank/systemPatterns.md`.
+Never modify `RULES.md` or write secrets into any memory bank file.
+
 ## Commands
 
 ```bash
-pipenv install --dev        # Install all dependencies
-pipenv run pytest           # Run tests with coverage (fails if < 90%)
-pipenv run pytest --no-cov  # Run tests without coverage check
-pipenv run ruff check .     # Lint
-pipenv run ruff format .    # Format
-pipenv run regis --help # Run CLI locally
-trunk check                   # Run trunk check
-trunk check --fix             # Fix issues
-trunk check --fix --all       # Fix issues in all files
+uv sync                       # Install all dependencies (incl. dev group)
+uv run pytest                 # Full run with coverage (fails if total < 90% OR any file < 90%)
+uv run pytest --no-cov        # Fast loop — disables both the global and per-file coverage gates
+uv run ruff check .           # Lint
+uv run ruff format .          # Format
+uv run regis --help           # Run CLI locally
+trunk check                   # Run all linters
+trunk check --fix             # Auto-fix
 ```
+
+Required external binaries (must be on `PATH`): `grype`, `syft`, `trufflehog`, `regctl`, `hadolint`, `dockle`.
+
+Coverage is enforced at two levels by `tests/_per_file_coverage.py` (loaded via `tests/conftest.py`): a global
+`--cov-fail-under=90` gate and a per-file gate that fails if any single source file under `regis/` is below 90%.
+The threshold for both is `[tool.coverage.report].fail_under` in `pyproject.toml`. `tests/` is excluded from
+measurement; zero-statement files are skipped. `--no-cov` disables both gates.
+
+Use `--no-cov` for fast iteration; run the full suite before opening a PR.
 
 ## Architecture
 
+Hexagonal (ports & adapters). The dependency rule — `adapters > core.application > core.domain > core.ports > core.model` — is enforced in CI by **import-linter** (job `hexagonal-layers`). The core is Click-free; driven adapters own all I/O. Full layer table + diagram: `docs/memory-bank/systemPatterns.md` § Architecture.
+
 ```
 regis/
-  cli.py              # Main entry point — `regis` console script
-  analyzers/          # Pluggable analyzers (registered via pyproject.toml entry points)
-  analyzers/discovery.py  # discover_analyzers() — entry point loader
-  commands/           # CLI commands (analyze, archive, bootstrap, check, rules)
-  utils/process.py    # run_cmd(), require_tool() — subprocess helpers
-  utils/report.py     # write_report, run_playbooks, validate_report, render_*
-  playbook/           # Playbook evaluation engine (context, sections, evaluator)
-  rules/              # JSON Logic rule evaluation and merging
-  registry/           # Registry client, auth, URL parser
-  report/             # Report generation (Docusaurus SPA builder)
-  schemas/            # JSON Schema files for analyzer outputs and playbook definitions
-  playbooks/          # Built-in default playbook (default.yaml)
+  core/                 # Click-free hexagonal core
+    model/              #   value objects: ImageReference, Report, REPORT_SCHEMA_VERSION
+    ports/              #   ImageInspector, ToolRunner, ReportSink, PresentationRenderer, AnalyzerProvider
+    domain/
+      analyzers/        #     BaseAnalyzer + discovery.py (entry-point loader) + 14 analyzers
+      playbook/         #     playbook engine (loader, evaluator, conditions, context, verdict)
+      rules/            #     JSON Logic criterion evaluation and merging
+      manifest.py · context.py (AnalysisContext) · errors.py
+    application/        #   use-cases: AnalyzeImage, Evaluate, playbook_runner
+  adapters/
+    driven/
+      registry/         #     RegistryClient, auth, URL parser; Registry/Regctl ImageInspectors
+      tools/            #     SubprocessToolRunner + tool-fetch infra (manifest/fetcher/cosign + manifest.yaml)
+      report/           #     FileReportSink, CookiecutterPresentationRenderer, html report
+      analyzers/        #     EntryPointAnalyzerProvider
+    driving/
+      cli/              #     cli.py (`regis` console script), commands/, composition.py (wiring root)
+  utils/                # unlayered: process (run_cmd/require_tool), report shim, predicates, scanner wrappers
+  schemas/              # JSON Schema files for analyzer outputs and playbooks
+  playbooks/            # Built-in default playbook (default.yaml)
+  templates/ · cookiecutters/ · data/   # report template, scaffolds, static data
 ```
 
-## Key Patterns
+## Agent patterns (Regis-specific)
 
-- **Analyzer plugins**: Discovered via `project.entry-points."regis.analyzers"` in `pyproject.toml`. Each must subclass `BaseAnalyzer` and implement `analyze()`, `validate()`, and `default_rules()`.
-- **Rule templates**: `default_rules()` can return both concrete rules and reusable templates (identified by `slug`). Playbooks instantiate templates via `rule: <slug>` + `options:`.
-- **JSON Logic operators**: Custom operators (`intersects`, `contains_all`, `subset`, `keys`, `get`, `env_contains`) are registered in `rules/evaluator.py`.
-- **Parallel analysis**: Analyzers run concurrently via `ThreadPoolExecutor` (default 4 workers, `--max-workers` to override). Each thread gets its own `RegistryClient` instance.
-- **Test patch targets**: After the CLI split, patch at the new module locations — not `regis.cli.*`. Key targets: `regis.commands.analyze.{RegistryClient,_discover_analyzers}`, `regis.commands.check.{RegistryClient,version}`, `regis.utils.process.{shutil,subprocess}`, `regis.utils.report.jsonschema`.
-- **Lazy imports in functions**: `from module import X` inside a function body — patch at the source (`module.X`), not at the importing module.
+- **Analyzer plugins**: subclass `BaseAnalyzer` (in `regis/core/domain/analyzers/`), implement `analyze(self, ctx: AnalysisContext)` (external access via `ctx.tools` / `ctx.inspector`), `validate()`, `default_criteria()`. Register via `[project.entry-points."regis.analyzers"]` in `pyproject.toml` pointing at `regis.core.domain.analyzers.<mod>:<Cls>` — re-run `uv sync` after changing entry points (the group key `"regis.analyzers"` is the discovery contract, not a module path).
+- **Rule templates**: `default_criteria()` can return both concrete criteria and slug-identified templates; playbooks instantiate them via `criterion: <slug>` + `options:`.
+- **JSON Logic operators**: custom ops (`intersects`, `contains_all`, `subset`, `keys`, `get`, `env_contains`) registered in `core/domain/rules/evaluator.py`.
+- **Parallel analysis**: `ThreadPoolExecutor`, default 4 workers (`--max-workers` overrides). Each thread gets its own `RegistryClient`.
+- **Test patch targets**: patch at the _new_ module location after the CLI split — `regis.adapters.driving.cli.commands.analyze.{RegistryClient,_discover_analyzers}`, `regis.adapters.driving.cli.commands.check.{RegistryClient,version}`, `regis.utils.process.{shutil,subprocess}`, `regis.utils.report.jsonschema`. **Not** `regis.adapters.driving.cli.cli.*`.
+- **Lazy imports**: `from module import X` inside a function body — patch at the source (`module.X`), not the importing module.
 
 ## Craftsmanship
 
-- Prefer existing, established, state-of-the-art libraries over starting from scratch.
+- **Spec-based programming with stacked skills.** This project favors composable, spec-driven workflows on two levels:
+  - **Methodology**: use Claude Code skills as stacked building blocks — [Superpowers](https://claude.com/plugins/superpowers) for engineering discipline (`/brainstorming`, `/execute-plan`, TDD, systematic debugging) composed with project skills (`/verify`, `/code-review`, `/init`). Each skill encodes a reviewed spec; chaining them produces predictable, auditable workflows. When a recurring task has no skill, author one (`/skill-authoring`) rather than re-improvising.
+  - **Architecture**: prefer declarative specs (JSON Schemas, playbook YAML, JSON Logic rules) over imperative code paths. Extend existing schemas before adding ad-hoc Python logic.
+- Prefer established, state-of-the-art libraries over starting from scratch.
 - Prefer Python over ECMAScript languages when possible.
+- Type hints required for all new functions and classes.
 
-## Git Workflow
+## Git workflow
 
-- Simple workflow for a small team based on feature/bug branches merged to `main` before release.
-- `main` branch is protected — PRs are mandatory.
-- When creating a PR for a **notable user-facing feature**, add the `whats-new` GitHub label. The PR's `## Summary` section will be surfaced as a highlight in the [What's New](docs/website/docs/whats-new.md) documentation page (auto-generated by `scripts/generate_whats_new.py` at CI time).
+- Feature/bug branches → PR → `main`. `main` is protected.
+- For **notable user-facing features**, add the `whats-new` GitHub label on the PR. The `## Summary` section is harvested into the What's New page by `scripts/generate_whats_new.py` during CI.
+- **Always rebase** feature branches on the latest `main` (never merge `main` back into them) — keeps history linear.
+- Branch from the latest `main` immediately before committing (avoids the auto-rebase + squash no-op trap).
 
-## Commit Messages
+## Commit messages
 
-Follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/). Allowed types follow the [Angular convention](https://github.com/angular/angular/blob/22b96b9/CONTRIBUTING.md#type).
+> Conventions transverses (scopes, branches, skills, style) : source unique dans `.agent/rules/` (auto-chargé) ; contrat + glossaire dans `docs/memory-bank/constellation/`. Ce `CLAUDE.md` ne garde que le détail propre au cœur.
 
-- **Scopes are mandatory** — extrapolate them from the architectural component modified (see list below).
-- Commit description style: [Google Blockly guide](https://developers.google.com/blockly/guides/contribute/get-started/commits).
-- The description should be written to be easily readable in the changelog and link to documentation when possible. Favor the functional aspect. Reserve technical details for the commit body.
+Follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) with the [Angular type list](https://github.com/angular/angular/blob/22b96b9/CONTRIBUTING.md#type).
 
-### Allowed Scopes
+- **Scopes are mandatory.** Full scope list in `docs/memory-bank/systemPatterns.md`.
+- Description style: [Google Blockly commit guide](https://developers.google.com/blockly/guides/contribute/get-started/commits). Favor the functional aspect; reserve technical details for the body.
 
-**Core & Logic**
+## Style guides
 
-- `cli` — CLI, argument parsing, main console output
-- `playbook` — rule evaluation engine, section parsing, `jsonLogic`, context management
-- `schema` — data interfaces, structure definitions, JSON validation files
-- `registry` — registry communication (HTTP, auth, manifest fetching)
-
-**Analyzers**
-
-- `analyzer` — base analyzer class or shared analyzer interfaces
-- `analyzer/trivy` — vulnerability scanning and SBOM generation via Trivy
-- `analyzer/sbom` — SBOM analysis and CycloneDX/SPDX generation
-- `analyzer/hadolint` — Dockerfile linting
-- `analyzer/skopeo` — base metadata extraction
-- `analyzer/freshness` — image age and freshness score
-- `analyzer/size` — size and layer calculations
-- `analyzer/popularity` — registry popularity metrics
-- `analyzer/endoflife` — version support status
-- `analyzer/scorecarddev` — OpenSSF Scorecard checks
-- `analyzer/provenance` — provenance and supply chain evidence
-
-**Rendering & Reporting**
-
-- `report` — high-level report generation (folder creation, file writing)
-- `templates` / `theme` — visual aspects, HTML, CSS, React/Docusaurus SPA
-
-**Tooling & CI**
-
-- `ci` — GitHub Actions workflows
-- `deps` / `build` — environment management (Pipenv, pyproject.toml, Dockerfiles)
-- `docs` — Docusaurus documentation, READMEs, Memory Bank updates
+- [Google Python Style Guide](https://google.github.io/styleguide/pyguide.html)
+- [Google HTML/CSS Style Guide](https://google.github.io/styleguide/htmlcssguide.html)
+- [Google developer documentation style guide](https://developers.google.com/style)
+- Diagrams in **Mermaid**; architecture diagrams in **C4**.
 
 ## CI/CD
 
-- **GitHub App authentication**: All workflows use `actions/create-github-app-token@v1` with secrets `REGIS_CI_APP_ID` + `REGIS_CI_APP_PRIVATE_KEY`. Never use `GITHUB_TOKEN` for checkouts that need to trigger downstream CI runs — it won't.
-- **Dependabot PRs + secrets**: Workflows triggered by Dependabot PRs via `pull_request` run with read-only `GITHUB_TOKEN` and no secret access. Use `pull_request_target` for any workflow that needs to act on Dependabot PRs (safe when no PR code is checked out).
-- **Release Please PRs**: Labelled `autorelease: pending` — exclude from auto-merge with `!contains(github.event.pull_request.labels.*.name, 'autorelease: pending')`.
-- **Auto-rebase + squash merge gotcha**: If a fix branch gets auto-rebased after main already includes the same change, the squash merge becomes a no-op. Always create fix branches from the latest main immediately before committing.
-- **`peaceiris/actions-gh-pages` with App token**: use `personal_token:`, not `github_token:`.
-- **Trunk auto-fmt in CI**: The trunk workflow commits formatting fixes using `stefanzweifel/git-auto-commit-action`. The checkout must use the App token so the auto-commit triggers a new workflow run.
-- Use **GitHub Actions** and [Release Please](https://github.com/googleapis/release-please).
-- GitHub project configuration as code via the [GitHub Settings App](https://github.com/apps/settings).
-- [Semantic Versioning](https://semver.org/).
-- [Trunk](https://trunk.io) — linter/formatter orchestrator used in CI. Always check results in PRs.
-- Trunk runs `trunk check --fix` automatically on `git commit` (pre-commit hook `trunk-check-fix-pre-commit`). Commit the auto-fixed files it produces.
-- mypy is excluded for `tests/**` (crashes on Linux CI with stale cache on `http.server`).
-- Do not manually edit Release Please PRs unless necessary.
+GitHub Actions + [Release Please](https://github.com/googleapis/release-please) + [Trunk](https://trunk.io). [Semantic Versioning](https://semver.org/). GitHub project config via the [Settings App](https://github.com/apps/settings).
 
-## Python & External Tools
+Workflow gotchas (App token wiring, Renovate PR secrets, Release Please labels, gh-pages, Trunk auto-fmt, mypy/tests, rebase + squash) → `docs/memory-bank/systemPatterns.md`.
 
-**Required external binaries** (must be in `PATH` for the relevant analyzers to work):
-`trivy`, `skopeo`, `hadolint`, `dockle`
-
-- Styleguide: [Google Python Style Guide](https://google.github.io/styleguide/pyguide.html)
-- Use [pipenv](https://pipenv.pypa.io/en/latest) for dependency management.
-- Use and maintain unit tests with `pytest`.
-- Use [ruff](https://github.com/astral-sh/ruff) for linting and formatting (replaces black, flake8, isort).
-- Enforce type hinting for all new functions and classes.
-
-## HTML / CSS
-
-- Styleguide: [Google HTML/CSS Style Guide](https://google.github.io/styleguide/htmlcssguide.html)
-
-## Diagrams
-
-- Draw diagrams using **Mermaid**.
-- Preferred format for architecture diagrams: **C4**.
-
-## Dev Containers
-
-- Use devcontainers where possible.
-
-## Documentation
-
-- Documentation as code using **Docusaurus** in the `docs/` directory.
-- Short project presentation in `/README.md` with links to dive in.
-- Keep documentation up to date at the root of the repository or inside `docs/`.
-- Maintain the **memory bank** up to date in `docs/memory-bank/` after any significant change.
-- Writing styleguide: [Google developer documentation style guide](https://developers.google.com/style)
+Locally, Trunk's pre-commit hook auto-fixes on `git commit` — commit the produced changes.

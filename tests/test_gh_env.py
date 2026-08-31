@@ -5,8 +5,8 @@ from unittest.mock import patch
 
 from click.testing import CliRunner
 
-from regis.cli import main
-from regis.registry.auth import resolve_credentials
+from regis.adapters.driven.registry.auth import resolve_credentials
+from regis.adapters.driving.cli.cli import main
 
 
 class TestGithubEnvironment:
@@ -35,11 +35,11 @@ class TestGithubEnvironment:
             assert user == "global"
             assert pwd == "secret"
 
-    @patch("regis.commands.analyze.RegistryClient")
-    @patch("regis.commands.analyze._discover_analyzers")
+    @patch("regis.adapters.driving.cli.commands.analyze.RegistryClient")
+    @patch("regis.adapters.driving.cli.commands.analyze._discover_analyzers")
     def test_cli_with_mocked_gh_metadata(self, mock_discover, mock_client):
         """Test the CLI when called with GitHub-like environment variables via --meta."""
-        from regis.analyzers.base import BaseAnalyzer
+        from regis.core.domain.analyzers.base import BaseAnalyzer
 
         class DummyAnalyzer(BaseAnalyzer):
             def analyze(self, client, repo, tag, platform=None):
@@ -81,3 +81,5 @@ class TestGithubEnvironment:
                 == "https://github.com/org/repo/actions/runs/12345"
             )
             assert report["metadata"]["ci"]["job_id"] == "999"
+            # Canonical location only: request.metadata was removed.
+            assert "metadata" not in report["request"]

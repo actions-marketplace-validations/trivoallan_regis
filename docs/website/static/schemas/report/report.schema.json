@@ -4,8 +4,13 @@
   "title": "report",
   "description": "Final report envelope produced by regis, containing request metadata and analyzer results.",
   "type": "object",
-  "required": ["request", "results", "version"],
+  "required": ["schemaVersion", "request", "results", "version"],
   "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Report-structure contract version. Downstream consumers gate rendering on this. Distinct from `version` (package/snapshot)."
+    },
     "version": {
       "type": ["string", "null"],
       "description": "Version of regis that generated this report."
@@ -46,7 +51,7 @@
     },
     "metadata": {
       "type": "object",
-      "description": "Arbitrary user-provided metadata.",
+      "description": "Arbitrary user-provided metadata (from --meta). Optional namespace exposed to rules as metadata.*.",
       "additionalProperties": true
     },
     "links": {
@@ -110,11 +115,6 @@
           "type": "string",
           "format": "date-time",
           "description": "ISO 8601 UTC timestamp of the analysis."
-        },
-        "metadata": {
-          "type": "object",
-          "description": "Arbitrary user-provided metadata.",
-          "additionalProperties": true
         }
       },
       "additionalProperties": false
@@ -154,7 +154,7 @@
           },
           "level": {
             "type": "string",
-            "description": "Priority level (Gold, Silver, Bronze)."
+            "description": "Severity level of the rule (e.g. critical, warning, info). Distinct from the playbook tier."
           },
           "tags": {
             "type": "array",
@@ -182,6 +182,10 @@
               "type": "string"
             },
             "description": "List of analyzers that contributed data to this rule."
+          },
+          "criterion": {
+            "type": "string",
+            "description": "Slug of the criterion template this rule instantiated, when applicable."
           }
         }
       }

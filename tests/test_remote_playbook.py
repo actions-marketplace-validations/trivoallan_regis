@@ -6,15 +6,30 @@ import pytest
 import responses
 import yaml
 
-from regis.playbook.engine import load_playbook
+from regis.core.domain.playbook.engine import load_playbook
 
 
 @responses.activate
 def test_load_playbook_remote_yaml():
     url = "https://example.com/playbook.yaml"
     content = {
-        "name": "Remote Playbook",
-        "sections": [{"name": "Main", "scorecards": []}],
+        "apiVersion": "regis.io/v1alpha1",
+        "kind": "Playbook",
+        "metadata": {
+            "name": "remote-playbook",
+            "title": "Remote Playbook",
+            "labels": {"app.kubernetes.io/version": "1.0.0"},
+        },
+        "spec": {
+            "rules": [
+                {
+                    "slug": "main-rule",
+                    "provider": "core",
+                    "rule": "always-true",
+                    "level": "warning",
+                },
+            ],
+        },
     }
     responses.add(
         responses.GET,
@@ -26,7 +41,7 @@ def test_load_playbook_remote_yaml():
 
     loaded = load_playbook(url)
     assert loaded["name"] == "Remote Playbook"
-    assert loaded["sections"][0]["name"] == "Main"
+    assert loaded["rules"][0]["slug"] == "main-rule"
 
 
 @responses.activate
@@ -34,7 +49,25 @@ def test_load_playbook_remote_json():
     import json
 
     url = "https://example.com/playbook.json"
-    content = {"name": "Remote JSON", "sections": []}
+    content = {
+        "apiVersion": "regis.io/v1alpha1",
+        "kind": "Playbook",
+        "metadata": {
+            "name": "remote-json",
+            "title": "Remote JSON",
+            "labels": {"app.kubernetes.io/version": "1.0.0"},
+        },
+        "spec": {
+            "rules": [
+                {
+                    "slug": "json-rule",
+                    "provider": "core",
+                    "rule": "always-true",
+                    "level": "warning",
+                },
+            ],
+        },
+    }
     responses.add(
         responses.GET,
         url,

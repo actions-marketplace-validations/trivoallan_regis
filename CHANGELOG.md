@@ -1,5 +1,218 @@
 # Changelog
 
+## [0.38.0](https://github.com/trivoallan/regis/compare/v0.37.0...v0.38.0) (2026-06-25)
+
+### Features
+
+- **ci:** publish multi-arch container images including linux/arm64 ([#801](https://github.com/trivoallan/regis/issues/801)) ([7a84dcf](https://github.com/trivoallan/regis/commit/7a84dcfd9cf8396c1c9b2d5e01adc95fd0f8107c))
+- **report:** emit a SARIF pass receipt so clean images read as governed ([#797](https://github.com/trivoallan/regis/issues/797)) ([9bef2bc](https://github.com/trivoallan/regis/commit/9bef2bc48a38dba177932f68c1d4eeaa4b519eda))
+- **report:** emit SARIF of playbook verdicts (--sarif) ([#789](https://github.com/trivoallan/regis/issues/789)) ([8620ee9](https://github.com/trivoallan/regis/commit/8620ee92a7447cd0e8dfa51b4d98e4d986fb1e4f))
+- **report:** tamper-evident ruleset_hash on the SARIF pass receipt ([#798](https://github.com/trivoallan/regis/issues/798)) ([73c4224](https://github.com/trivoallan/regis/commit/73c42248c8c9eeafc14e0de4c7b282b57d9c9aa2))
+
+### Bug Fixes
+
+- **cli:** make --fail-level behave identically across analyze and evaluate ([#803](https://github.com/trivoallan/regis/issues/803)) ([0abe10b](https://github.com/trivoallan/regis/commit/0abe10b7812af6717c26b644a1c4fb95b06b7eb0))
+- **registry:** handle digest-pinned image references ([#800](https://github.com/trivoallan/regis/issues/800)) ([4b38b78](https://github.com/trivoallan/regis/commit/4b38b78e674371f474970051f6bb48b237f59388))
+- **report:** stamp SARIF result.kind so verdicts read as policy, not vulnerabilities ([#791](https://github.com/trivoallan/regis/issues/791)) ([5b795b4](https://github.com/trivoallan/regis/commit/5b795b48292a243f1f0b0892345d8cdd67b84633))
+
+## [0.37.0](https://github.com/trivoallan/regis/compare/v0.36.0...v0.37.0) (2026-06-11)
+
+### Features
+
+- **analyzers:** per-analyzer data-source freshness + drop snapshot_date ([#726](https://github.com/trivoallan/regis/issues/726)) ([b2e0020](https://github.com/trivoallan/regis/commit/b2e00203ccbefb60874c0474d3347d0598036d5f))
+- **cli:** align verdict rule lines and show per-rule severity ([#724](https://github.com/trivoallan/regis/issues/724)) ([3384dd1](https://github.com/trivoallan/regis/commit/3384dd12ff37fac34958778c171fe1124d85a049))
+- **cli:** show progress when tools download on first use ([#720](https://github.com/trivoallan/regis/issues/720)) ([b76a823](https://github.com/trivoallan/regis/commit/b76a8237766453f8903e31e3f7a2e5976ebc5b84))
+
+### Bug Fixes
+
+- **ci:** check out the real release branch in release-please ([#756](https://github.com/trivoallan/regis/issues/756)) ([05e0979](https://github.com/trivoallan/regis/commit/05e097999bf6557fe2256aa50eb965e5933ae3d8))
+- **ci:** re-arm auto-merge when required checks complete ([#725](https://github.com/trivoallan/regis/issues/725)) ([072fde4](https://github.com/trivoallan/regis/commit/072fde48da012ec6c46d27cf542db69ac0e96783))
+- **ci:** rebase newly opened PRs and serialize autorebase runs ([#735](https://github.com/trivoallan/regis/issues/735)) ([ecbc206](https://github.com/trivoallan/regis/commit/ecbc206086c189b57ba61274eece6d34f772e480))
+- **ci:** switch Dependabot Python ecosystem from pip to uv ([#733](https://github.com/trivoallan/regis/issues/733)) ([50f89bb](https://github.com/trivoallan/regis/commit/50f89bb32d032aaa294d54cfd3fb539aeb518893))
+- **ci:** sync uv.lock version on the release-please PR ([#746](https://github.com/trivoallan/regis/issues/746)) ([fc2fc27](https://github.com/trivoallan/regis/commit/fc2fc2743410697bbb847aa70f44c011edf9bca7))
+- **playbook:** render security evidence with v4 playbook result ([#723](https://github.com/trivoallan/regis/issues/723)) ([e43c3ff](https://github.com/trivoallan/regis/commit/e43c3ff243045b02c74f6b7ab130a02145cede91))
+
+## [0.36.0](https://github.com/trivoallan/regis/compare/v0.35.0...v0.36.0) (2026-06-09)
+
+### ⚠ BREAKING CHANGES
+
+- **playbook:** result.schema.json is bumped to v4. The output keys `pages`, `sections`, `scorecards`, `widgets`, `tags_summary`, `total_scorecards` and `passed_scorecards` are removed, and `required` is reduced to `playbook_name` and `score`. Reading old v3 reports still validates (no field was added to `required`). Downstream consumers (regis-backstage, regis-gitlab, regis-action) must tolerate the v4 contract.
+
+### Features
+
+- **templates:** Carbon dashboard UI for the standalone HTML report ([#706](https://github.com/trivoallan/regis/issues/706)) ([b838c74](https://github.com/trivoallan/regis/commit/b838c740c503baf2c6e9a8622a08fb563f47d576))
+
+### Bug Fixes
+
+- **ci:** re-arm auto-merge after PR head force-push ([#697](https://github.com/trivoallan/regis/issues/697)) ([126f39d](https://github.com/trivoallan/regis/commit/126f39d3533c4daedab7dc46dc1a5d84fa73a18c))
+
+### Code Refactoring
+
+- **playbook:** remove legacy pages/sections report subsystem ([#703](https://github.com/trivoallan/regis/issues/703)) ([5f9d68e](https://github.com/trivoallan/regis/commit/5f9d68e41e18c630d36fc609d4bda498c5737014))
+
+## [0.35.0](https://github.com/trivoallan/regis/compare/v0.34.0...v0.35.0) (2026-06-09)
+
+### ⚠ BREAKING CHANGES
+
+- **rules:** first-class metadata.\* namespace — helpers, optional namespace, real well-known validation ([#672](https://github.com/trivoallan/regis/issues/672))
+- **rules:** evaluate only declared playbook rules ([#666](https://github.com/trivoallan/regis/issues/666))
+- **analyzer:** secret-scan changes from critical/count to warning/boolean and no longer accepts max_count. Playbooks gating active credentials at critical must add the verified-secrets criterion.
+- **playbook:** the playbook `spec.integrations.gitlab` section is replaced by the platform-neutral `spec.presentation` (badges, checklists, templates). Run `regis playbook migrate` to update playbooks.
+- **playbook:** playbooks declaring `apiVersion: regis.trivoallan.dev/v1alpha1` are rejected by the loader. Update the `apiVersion` to `regis.io/v1alpha1`.
+- **cli:** \`regis gitlab create-request\` / \`regis gitlab update-mr\` are removed. Use the reusable template at trivoallan/regis-gitlab@v1.
+- **cli:** the `--archive` / `-A` option is removed. Use `--html` for a self-contained report, or the regis-backstage plugin for catalog integration.
+- **cli:** the `regis github` command is removed. Use `trivoallan/regis-action@v1` for PR integration.
+- **ci:** the action is no longer published from this repository. Consumers must replace `uses: trivoallan/regis@vX` with `uses: trivoallan/regis-action@v1`. The `version:` input (the regis Docker image tag) is unchanged.
+
+### Features
+
+- **analyzer:** add OCI platform whitelist/blacklist rules ([#661](https://github.com/trivoallan/regis/issues/661)) ([2498d81](https://github.com/trivoallan/regis/commit/2498d81880bc05055f410ff5860733727a0a2461))
+- **analyzer:** split secret-scan into verified/any boolean criteria ([#660](https://github.com/trivoallan/regis/issues/660)) ([23b5bd5](https://github.com/trivoallan/regis/commit/23b5bd52c4b81e48491b740a0edb6e5d49de9d33))
+- **analyze:** surface evaluation verdict (tier, score, badges) by default ([#670](https://github.com/trivoallan/regis/issues/670)) ([44eda6b](https://github.com/trivoallan/regis/commit/44eda6b59b58b9bb0a185934e373bba14469170b))
+- **ci:** extract GitHub Action to dedicated repo ([#644](https://github.com/trivoallan/regis/issues/644)) ([c7dd437](https://github.com/trivoallan/regis/commit/c7dd437c5a099e3f99f4f7c2c41bfbf0ad89ae36))
+- **cli:** extract GitLab integration to regis-gitlab ([#652](https://github.com/trivoallan/regis/issues/652)) ([3c5ab6e](https://github.com/trivoallan/regis/commit/3c5ab6ede578ed450415b9ae5e5c46fdc4583960))
+- **cli:** remove the regis github command ([#649](https://github.com/trivoallan/regis/issues/649)) ([d184ce6](https://github.com/trivoallan/regis/commit/d184ce63fccb586974fa07bdb70b5a267b5dd9bf))
+- **cli:** remove the report archive feature ([#650](https://github.com/trivoallan/regis/issues/650)) ([fc10bb9](https://github.com/trivoallan/regis/commit/fc10bb992734dd35ff1f931240c462540ca18bee))
+- **playbook:** generalize integrations.gitlab into spec.presentation ([#654](https://github.com/trivoallan/regis/issues/654)) ([2a3e382](https://github.com/trivoallan/regis/commit/2a3e382cb946f11765f597813739bd0b51ce75c1))
+- **playbook:** introduce the criterion vocabulary and playbook migrate codemod ([#646](https://github.com/trivoallan/regis/issues/646)) ([dd8426b](https://github.com/trivoallan/regis/commit/dd8426b56d087ad6fea45cf47da030b2edbf1612))
+- **playbook:** rename API group to regis.io ([#653](https://github.com/trivoallan/regis/issues/653)) ([86934a5](https://github.com/trivoallan/regis/commit/86934a528f9ee46de3cce8dd5397295f452a9cec))
+- **rules:** evaluate only declared playbook rules ([#666](https://github.com/trivoallan/regis/issues/666)) ([f68a105](https://github.com/trivoallan/regis/commit/f68a105ea73d6f92268a784095122392f310aa70))
+- **rules:** first-class metadata.\* namespace — helpers, optional namespace, real well-known validation ([#672](https://github.com/trivoallan/regis/issues/672)) ([12a6a81](https://github.com/trivoallan/regis/commit/12a6a81051f5adb4eeb2f7edf6803bb3ffbf283d))
+
+### Bug Fixes
+
+- **ci:** drop dead default-archive steps from docs deploy ([#682](https://github.com/trivoallan/regis/issues/682)) ([4d6d5b8](https://github.com/trivoallan/regis/commit/4d6d5b846d7a94aff9c7239b48f03a14db53d5fb))
+- **playbook:** render mr-evidence from packaged template, not a git clone ([#673](https://github.com/trivoallan/regis/issues/673)) ([317b5a2](https://github.com/trivoallan/regis/commit/317b5a2088f043ededa07cfc4c6a5cb74b5f30a2))
+
+## [0.34.0](https://github.com/trivoallan/regis/compare/v0.33.0...v0.34.0) (2026-06-01)
+
+### ⚠ BREAKING CHANGES
+
+- **playbook:** adopt Kubernetes-style apiVersion/kind/metadata/spec envelope ([#640](https://github.com/trivoallan/regis/issues/640))
+
+### Features
+
+- **playbook:** adopt Kubernetes-style apiVersion/kind/metadata/spec envelope ([#640](https://github.com/trivoallan/regis/issues/640)) ([0a4327e](https://github.com/trivoallan/regis/commit/0a4327e896ddb9f7e2c97bb3be068125c3d9ef45))
+
+## [0.33.0](https://github.com/trivoallan/regis/compare/v0.32.0...v0.33.0) (2026-06-01)
+
+### ⚠ BREAKING CHANGES
+
+- drop the dashboard frontend-builder stage from the Dockerfile ([#636](https://github.com/trivoallan/regis/issues/636))
+- remove dashboard/site/server from the core (Phase 2) ([#634](https://github.com/trivoallan/regis/issues/634))
+- **report:** add required report schemaVersion (dashboard-decouple Phase 0) ([#630](https://github.com/trivoallan/regis/issues/630))
+- **playbook:** every playbook must now declare schemaVersion: 1 and a SemVer-formatted version. Existing playbooks must be migrated; see the upgrade guide (added in Task 12).
+- **build:** the default :latest image is now slim. Scanner binaries (grype, syft, trufflehog, hadolint, dockle) are downloaded on first use. Air-gapped users should pull :latest-full instead, or set REGIS_TOOLS_MIRROR.
+- **analyzer:** the 'trivy' analyzer is replaced by 'cve' (grype) and 'secrets' (trufflehog); SBOM generation now uses syft. Playbooks using 'provider: trivy' must switch to 'provider: cve' / 'provider: secrets', and 'results.trivy._' becomes 'results.cve._' / 'results.secrets.\*'.
+
+### Features
+
+- **analyzer:** replace trivy with grype (cve), syft (sbom), trufflehog (secrets) ([#620](https://github.com/trivoallan/regis/issues/620)) ([6ea387f](https://github.com/trivoallan/regis/commit/6ea387fb4e98b5cfa1f97ccce01dafe57c8a058e))
+- **build:** round-3 image trim — slim 156 MB via lazy-loaded scanners ([#623](https://github.com/trivoallan/regis/issues/623)) ([fef0a70](https://github.com/trivoallan/regis/commit/fef0a7045c4f89960e5fe6739cdb3dfec4cac1ff))
+- **playbook:** require schemaVersion and version + dispatch registry ([#626](https://github.com/trivoallan/regis/issues/626)) ([3e542da](https://github.com/trivoallan/regis/commit/3e542dad70fca1e2aaf88cb5f0af68e47348e212))
+- remove dashboard/site/server from the core (Phase 2) ([#634](https://github.com/trivoallan/regis/issues/634)) ([db472d8](https://github.com/trivoallan/regis/commit/db472d878e517ef44a988de2f97dfbb64cc92c6f))
+- **report:** add required report schemaVersion (dashboard-decouple Phase 0) ([#630](https://github.com/trivoallan/regis/issues/630)) ([27e5b6c](https://github.com/trivoallan/regis/commit/27e5b6c5449e0aee60488ecf4b47f858de5fd48c))
+
+### Bug Fixes
+
+- **ci:** grant contents:write so SBOMs attach to GitHub Releases ([#618](https://github.com/trivoallan/regis/issues/618)) ([4015949](https://github.com/trivoallan/regis/commit/401594960e9cb83227d9a158de77724ed6790243))
+- **docs:** replace dead ghcr-badge.egpl.dev with CI-generated image-size badge ([#613](https://github.com/trivoallan/regis/issues/613)) ([4b84426](https://github.com/trivoallan/regis/commit/4b8442623156f0a5f407990bf2a65298da30dc27))
+
+### Build System
+
+- drop the dashboard frontend-builder stage from the Dockerfile ([#636](https://github.com/trivoallan/regis/issues/636)) ([6ec04f7](https://github.com/trivoallan/regis/commit/6ec04f75acda39b6f79ec1ae7acdbb141581b20c))
+
+## [0.32.0](https://github.com/trivoallan/regis/compare/v0.31.0...v0.32.0) (2026-05-30)
+
+### ⚠ BREAKING CHANGES
+
+- **analyzer:** the 'skopeo' analyzer is renamed to 'oci'. Rule paths results.skopeo._ become results.oci._ and playbooks must use provider: oci. The output schema is redesigned (raw 'inspect' dump removed; size/exposed_ports/ env now declared).
+- **build:** 'fastapi' and 'uvicorn[standard]' move from core dependencies to a new optional [server] extra. The published Docker image no longer bundles them, so in-container 'regis dashboard serve' errors with guidance to 'pip install regis[server]'. Core commands (analyze, check, rules, bootstrap playbook) are unaffected. The dev extra still pulls the server deps so the test suite is unchanged.
+- **build:** The published Regis Docker image will no longer bundle Node.js (see follow-up Dockerfile refactor). 'regis bootstrap archive --dev' and '--repo' now check for Node and pnpm on the host upfront and emit a structured error message with install instructions (nvm/fnm/brew, corepack) when either tool is missing.
+
+### Features
+
+- **analyzer:** replace skopeo with regctl, rename analyzer to oci ([#610](https://github.com/trivoallan/regis/issues/610)) ([5149ba7](https://github.com/trivoallan/regis/commit/5149ba796132c0d6661d3c5e57224a19ca9cd4df))
+- **build:** 4-stage Docker image refactor, drop Node.js from runtime ([#606](https://github.com/trivoallan/regis/issues/606)) ([dbb005d](https://github.com/trivoallan/regis/commit/dbb005d13057d4307fa0fb33ad0188c25ba297db))
+- **cli:** add --filter-level and --filter-provider to `regis rules list` ([#586](https://github.com/trivoallan/regis/issues/586)) ([#597](https://github.com/trivoallan/regis/issues/597)) ([38319b6](https://github.com/trivoallan/regis/commit/38319b6d5cb651aa2bb27a1871e34f0657d8878c))
+- **cli:** add --quiet/-q flag to suppress non-essential output ([#584](https://github.com/trivoallan/regis/issues/584)) ([#601](https://github.com/trivoallan/regis/issues/601)) ([1e320d5](https://github.com/trivoallan/regis/commit/1e320d585894d8b7cd777daf54ef7bdfbb14ad99))
+- **cli:** add `--format yaml` to `regis rules show` ([#595](https://github.com/trivoallan/regis/issues/595)) ([1325fae](https://github.com/trivoallan/regis/commit/1325faeec5fb179b67271c7f06939127e5ec231d))
+- **cli:** add `--skip` flag to `regis analyze` to exclude analyzers ([#598](https://github.com/trivoallan/regis/issues/598)) ([dd4fb29](https://github.com/trivoallan/regis/commit/dd4fb29be6b8f0174092e4f396bc79fa9dd05c8e))
+- **cli:** add `regis doctor` command ([#590](https://github.com/trivoallan/regis/issues/590)) ([1835653](https://github.com/trivoallan/regis/commit/183565328d19064600a50cecc8c06ad0105b6fc9))
+- **cli:** add `regis playbook validate` command ([#589](https://github.com/trivoallan/regis/issues/589)) ([#600](https://github.com/trivoallan/regis/issues/600)) ([4be3825](https://github.com/trivoallan/regis/commit/4be38252029c04f0665882c732f4fd6da1b66260))
+- **cli:** log per-analyzer timing in debug mode ([#596](https://github.com/trivoallan/regis/issues/596)) ([9b599f9](https://github.com/trivoallan/regis/commit/9b599f994b1dd9bd4bd367b11d70a132112e3923))
+- **cli:** print one-line analysis summary at end of `regis analyze` ([#603](https://github.com/trivoallan/regis/issues/603)) ([0d79bd8](https://github.com/trivoallan/regis/commit/0d79bd8a9910e051f0aa96e509b99e4d18803856))
+- **cli:** show per-analyzer progress with timing during `regis analyze` ([#602](https://github.com/trivoallan/regis/issues/602)) ([60a6f69](https://github.com/trivoallan/regis/commit/60a6f69f01dd72a3a9aabc60c47e6074072c5747))
+- **cli:** support environment variables for common analyze options ([#583](https://github.com/trivoallan/regis/issues/583)) ([#599](https://github.com/trivoallan/regis/issues/599)) ([b5644ec](https://github.com/trivoallan/regis/commit/b5644ec30a3cd1164b6d5c34d9989f84b6cb030b))
+
+### Bug Fixes
+
+- **ci:** treat UNKNOWN severity differently based on fix availability ([#579](https://github.com/trivoallan/regis/issues/579)) ([d17d3a8](https://github.com/trivoallan/regis/commit/d17d3a8eec23587108c4b948e116cc3902b8fc8d))
+- **deps:** resolve pip-audit HIGH/CRITICAL security findings ([#575](https://github.com/trivoallan/regis/issues/575)) ([1124fad](https://github.com/trivoallan/regis/commit/1124faddcd8bb80352daa35353292ba344546f6f))
+
+### Performance Improvements
+
+- **build:** round-2 docker image trims (git/jq, optional server extra, venv) ([#608](https://github.com/trivoallan/regis/issues/608)) ([e2139e5](https://github.com/trivoallan/regis/commit/e2139e567014f47a9a37ccdb6abcbef01516c2a8))
+
+## [0.31.0](https://github.com/trivoallan/regis/compare/v0.30.0...v0.31.0) (2026-04-25)
+
+### Features
+
+- **report:** add --html single-file report format ([1194c45](https://github.com/trivoallan/regis/commit/1194c4537cbcf91acfa471363981f506d4a8073f))
+- **report:** add --html single-file report format ([#506](https://github.com/trivoallan/regis/issues/506)) ([af528e1](https://github.com/trivoallan/regis/commit/af528e1ebece9529f3febace88a4c51b4772dfd3))
+
+## [0.30.0](https://github.com/trivoallan/regis/compare/v0.29.0...v0.30.0) (2026-04-24)
+
+### Features
+
+- **cli:** add --print-path to archive add and --merge-meta to analyze ([#500](https://github.com/trivoallan/regis/issues/500)) ([33f60b9](https://github.com/trivoallan/regis/commit/33f60b927cc40e0d2e59e4282dd999bbe403068c))
+
+## [0.29.0](https://github.com/trivoallan/regis/compare/v0.28.6...v0.29.0) (2026-04-22)
+
+### Features
+
+- **ci:** integrate pip-audit severity gate, SBOM artifacts, and provenance attestation ([#458](https://github.com/trivoallan/regis/issues/458)) ([5a64588](https://github.com/trivoallan/regis/commit/5a64588cfa2af0e3fdf9d4d897c4073cfbb130aa))
+- **ci:** Sprint 1 — M001 deliverables (snapshot retention, snapshot date, action dogfooding, docs) ([#494](https://github.com/trivoallan/regis/issues/494)) ([16dd6af](https://github.com/trivoallan/regis/commit/16dd6af523421aae618f6bd28108f70c7771e47d))
+- **cli:** add create-playbook OMC skill ([#435](https://github.com/trivoallan/regis/issues/435)) ([987ca3a](https://github.com/trivoallan/regis/commit/987ca3ac63a15bf29cec5f651105bee4cd639b61))
+- **playbook:** playbook bundles with metadata validation and --rerun support ([#438](https://github.com/trivoallan/regis/issues/438)) ([01622e2](https://github.com/trivoallan/regis/commit/01622e203425d49ae0679e3f144588bfc281921c))
+
+### Bug Fixes
+
+- **deps:** cap webpack below 5.106.0 to fix Docusaurus build ([#416](https://github.com/trivoallan/regis/issues/416)) ([cb2f93c](https://github.com/trivoallan/regis/commit/cb2f93cbf50033f99dabaffce721cfabfe18c078))
+
+## [0.28.6](https://github.com/trivoallan/regis/compare/v0.28.5...v0.28.6) (2026-04-16)
+
+### Bug Fixes
+
+- **deps:** add pnpm to Docker image for bootstrap commands ([#401](https://github.com/trivoallan/regis/issues/401)) ([d697cf0](https://github.com/trivoallan/regis/commit/d697cf0a8e80703bc400966f536ebca1fe088b6d))
+
+## [0.28.5](https://github.com/trivoallan/regis/compare/v0.28.4...v0.28.5) (2026-04-16)
+
+### Bug Fixes
+
+- **ci:** add .dockerignore to fix dubious ownership error in Docker build ([#383](https://github.com/trivoallan/regis/issues/383)) ([d9a5c13](https://github.com/trivoallan/regis/commit/d9a5c1349afdcbb222ac3d6597ed1f477f03c404))
+
+## [0.28.4](https://github.com/trivoallan/regis/compare/v0.28.3...v0.28.4) (2026-04-16)
+
+### Bug Fixes
+
+- **ci:** resolve docker build failure by using setuptools-scm version fallback ([#380](https://github.com/trivoallan/regis/issues/380)) ([87b20cc](https://github.com/trivoallan/regis/commit/87b20ccfd10e7c9b21fa16e636e3730a8c7fbe6f))
+- **deps:** align react-dom with react at 19.2.5 in docs/website ([#376](https://github.com/trivoallan/regis/issues/376)) ([0a98171](https://github.com/trivoallan/regis/commit/0a9817111edff39353093f99a457c4d90015b03c))
+
+## [0.28.3](https://github.com/trivoallan/regis/compare/v0.28.2...v0.28.3) (2026-04-15)
+
+### Bug Fixes
+
+- Add fallback to pre-built dashboard assets for bundled mode ([#369](https://github.com/trivoallan/regis/issues/369)) ([1038d44](https://github.com/trivoallan/regis/commit/1038d44f7daf367a099c4f881047bb1d632037d5))
+- **ci:** correct release-please manifest to v0.28.2 (actual last release) ([7125369](https://github.com/trivoallan/regis/commit/71253695361049dec235dcb63cf100b8e3495f8f))
+- **ci:** stop docs snapshot from hijacking release-please PRs ([#373](https://github.com/trivoallan/regis/issues/373)) ([3c05ab1](https://github.com/trivoallan/regis/commit/3c05ab111830cc8f86ec4601b1e5b2a46d8308ac))
+
+## [0.28.3](https://github.com/trivoallan/regis/compare/v0.28.2...v0.28.3) (2026-04-15)
+
+### Bug Fixes
+
+- Add fallback to pre-built dashboard assets for bundled mode ([#369](https://github.com/trivoallan/regis/issues/369)) ([1038d44](https://github.com/trivoallan/regis/commit/1038d44f7daf367a099c4f881047bb1d632037d5))
+
 ## [0.28.2](https://github.com/trivoallan/regis/compare/v0.28.1...v0.28.2) (2026-04-10)
 
 ### Bug Fixes

@@ -28,7 +28,7 @@ C4Context
     Person(user, "User / CI Bot", "Developer or automated CI/CD pipeline.")
     System(regis, "regis", "Analyzes container images, evaluates security playbooks, and generates HTML and JSON reports.")
     System_Ext(registry, "Container Registry", "OCI-compliant registry: GHCR, Docker Hub, etc.")
-    System_Ext(tools, "Security Tools", "External binaries: Trivy, Skopeo, Hadolint.")
+    System_Ext(tools, "Security Tools", "External binaries: grype, syft, trufflehog, regctl, Hadolint.")
 
     Rel(user, regis, "Invokes", "CLI / GitHub Actions")
     Rel(regis, tools, "Orchestrates", "Subprocess")
@@ -56,12 +56,12 @@ C4Container
         Container(cli, "CLI", "Python · Click", "Entry point: parses arguments and orchestrates the analysis workflow.")
         Container(engine, "Analysis Engine", "Python", "Manages the analyzer lifecycle, shared auth, and result aggregation.")
         Container(playbook, "Playbook Engine", "Python · JSON Logic", "Evaluates consolidated metadata against user-defined security rules.")
-        Container(reporting, "Reporting Engine", "React · Docusaurus", "Generates interactive SPA dashboards and structured JSON reports.")
+        Container(reporting, "Reporting Engine", "Python", "Generates the structured report.json contract and a self-contained report.html.")
         Container(connectors, "Registry Connectors", "Python", "Delegates extraction tasks to external security tools via subprocess.")
     }
 
     System_Ext(registry, "Container Registry", "OCI-compliant registry: GHCR, Docker Hub, etc.")
-    System_Ext(tools, "Security Tools", "Trivy, Skopeo, Hadolint, Dockle.")
+    System_Ext(tools, "Security Tools", "grype, syft, trufflehog, regctl, Hadolint, Dockle.")
 
     Rel(user, cli, "Invokes", "CLI / GitHub Actions")
     Rel(cli, engine, "Triggers analysis", "Function call")
@@ -107,8 +107,10 @@ The analysis engine orchestrates the execution of pluggable analyzers. It manage
 
 Analyzers are modular components responsible for gathering data from registries or local files. Current built-in analyzers include:
 
-- **Skopeo**: Extracts multi-architecture metadata, labels, and layer information. ([Schema](../reference/schemas/analyzer/skopeo.schema.md))
-- **Trivy**: Generates Software Bill of Materials (SBOM) and performs vulnerability scanning. ([Schema](../reference/schemas/analyzer/trivy.schema.md))
+- **OCI**: Extracts multi-architecture metadata, labels, and layer information via `regctl`. ([Schema](../reference/schemas/analyzer/oci.schema.md))
+- **CVE**: Performs vulnerability (CVE) scanning via grype. ([Schema](../reference/schemas/analyzer/cve.schema.md))
+- **Secrets**: Detects embedded secrets and credentials via trufflehog. ([Schema](../reference/schemas/analyzer/secrets.schema.md))
+- **SBOM**: Generates a Software Bill of Materials (CycloneDX / SPDX) via syft. ([Schema](../reference/schemas/analyzer/sbom.schema.md))
 - **Hadolint**: Lints Dockerfiles for best practices. ([Schema](../reference/schemas/analyzer/hadolint.schema.md))
 - **Dockle**: Container image linter for security and best practices. ([Schema](../reference/schemas/analyzer/dockle.schema.md))
 - **Versioning**: Validates semantic versioning consistency. ([Schema](../reference/schemas/analyzer/versioning.schema.md))
@@ -127,17 +129,17 @@ The playbook engine evaluates consolidated analyzer results against user-defined
 ### Reporting Layer
 
 The reporting layer transforms the analysis and playbook results into high-quality, actionable formats.
-It leverages a modern **Single Page Application (SPA)** architecture built with **Docusaurus and React** to produce rich, interactive dashboards for human review. It also generates structured JSON (see [Report Schema](../reference/schemas/report/report.schema.md)) for automated processing.
+It produces a structured `report.json` (see [Report Schema](../reference/schemas/report/report.schema.md)) — the machine-readable contract for automated processing — and a self-contained, single-file `report.html` for human review.
 
 ## Technology Stack
 
 The project uses the following technologies:
 
 - **Language**: Python 3.13+
-- **Dependency Management**: Pipenv
+- **Dependency Management**: uv
 - **CLI Framework**: Click
 - **Templating**: Jinja2 (Data) & Docusaurus/React (UI)
 - **Linting/Formatting**: Ruff
-- **External Tools**: Skopeo, Trivy, Hadolint, Dockle
+- **External Tools**: regctl, grype, syft, trufflehog, Hadolint, Dockle
 - **Testing**: Pytest
 - **CI/CD**: GitHub Actions, Release Please, Trunk
