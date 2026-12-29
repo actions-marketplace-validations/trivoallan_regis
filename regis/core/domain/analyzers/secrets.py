@@ -43,6 +43,9 @@ class SecretsAnalyzer(BaseAnalyzer):
 
     name = "secrets"
     schema_file = "analyzer/secrets.schema.json"
+    tool = "trufflehog"
+    # The scanner checks each credential it finds against its live service.
+    depends_on = "time"
 
     @classmethod
     def default_criteria(cls) -> list[dict[str, Any]]:
@@ -54,7 +57,7 @@ class SecretsAnalyzer(BaseAnalyzer):
                 ),
                 "level": "critical",
                 "tags": ["security"],
-                "condition": {"==": [{"var": "results.secrets.verified_count"}, 0]},
+                "condition": "results.secrets.verified_count == 0",
                 "messages": {
                     "pass": "No verified secrets detected in the image.",  # nosec B105
                     "fail": (
@@ -70,7 +73,7 @@ class SecretsAnalyzer(BaseAnalyzer):
                 ),
                 "level": "warning",
                 "tags": ["security"],
-                "condition": {"==": [{"var": "results.secrets.secrets_count"}, 0]},
+                "condition": "results.secrets.secrets_count == 0",
                 "messages": {
                     "pass": "No secrets detected in the image.",  # nosec B105
                     "fail": (

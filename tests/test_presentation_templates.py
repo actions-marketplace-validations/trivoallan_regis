@@ -13,7 +13,9 @@ import cookiecutter.repository as _cc_repo
 import pytest
 import yaml
 
-from regis.utils.report import render_presentation_templates
+from regis.adapters.driven.report.presentation_renderer import (
+    render_presentation_templates,
+)
 
 
 def test_packaged_template_resolved_to_local_path(
@@ -45,9 +47,9 @@ def test_packaged_template_resolved_to_local_path(
 
     assert len(seen) == 1, "expected exactly one template render"
     template_arg = seen[0]
-    assert not _cc_repo.is_repo_url(
-        template_arg
-    ), f"packaged template must resolve to a local path, got a repo URL: {template_arg!r}"
+    assert not _cc_repo.is_repo_url(template_arg), (
+        f"packaged template must resolve to a local path, got a repo URL: {template_arg!r}"
+    )
     assert template_arg.endswith("cookiecutters/mr-evidence")
     assert Path(template_arg).is_dir()
 
@@ -102,3 +104,97 @@ def test_default_playbook_templates_are_packaged() -> None:
             "use a packaged template to avoid a git clone on every analyze"
         )
         assert tmpl.get("package"), "expected a packaged template reference"
+
+
+def _report_with(template: dict) -> dict:
+    return {
+        "request": {
+            "registry": "registry-1.docker.io",
+            "repository": "library/nginx",
+            "tag": "latest",
+            "digest": "latest",
+        },
+        "playbooks": [{"templates": [template]}],
+    }
+
+
+def test_hooks_never_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every Cookiecutter call disables hooks, packaged or remote."""
+    calls: list[dict] = []
+    monkeypatch.setattr(
+        _cc_main, "cookiecutter", lambda template, **kw: calls.append(kw)
+    )
+
+    render_presentation_templates(
+        _report_with({"package": "regis", "directory": "cookiecutters/mr-evidence"}),
+        str(tmp_path),
+    )
+    render_presentation_templates(
+        _report_with({"url": "https://github.com/my-org/evidence-template"}),
+        str(tmp_path),
+        allow_remote=True,
+    )
+
+    assert len(calls) == 2
+    assert all(kw["accept_hooks"] is False for kw in calls)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://github.com/my-org/evidence-template",
+        "gh:my-org/evidence-template",
+        "git+https://example.com/repo.git",
+        "https://example.com/template.zip",
+    ],
+)
+def test_remote_template_refused_by_default(
+    url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A template named by remote URL is skipped unless remote templates are allowed."""
+    seen: list[str] = []
+    monkeypatch.setattr(
+        _cc_main, "cookiecutter", lambda template, **kw: seen.append(str(template))
+    )
+
+    render_presentation_templates(_report_with({"url": url}), str(tmp_path))
+
+    assert seen == []
+    assert "--allow-remote-templates" in capsys.readouterr().err
+
+
+def test_remote_template_rendered_when_allowed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[str] = []
+    monkeypatch.setattr(
+        _cc_main, "cookiecutter", lambda template, **kw: seen.append(str(template))
+    )
+    url = "https://github.com/my-org/evidence-template"
+
+    render_presentation_templates(
+        _report_with({"url": url}), str(tmp_path), allow_remote=True
+    )
+
+    assert seen == [url]
+
+
+def test_local_path_template_rendered_by_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A local directory named by ``url`` is not remote: it renders without opt-in."""
+    seen: list[str] = []
+    monkeypatch.setattr(
+        _cc_main, "cookiecutter", lambda template, **kw: seen.append(str(template))
+    )
+    local = tmp_path / "my-template"
+    local.mkdir()
+
+    render_presentation_templates(
+        _report_with({"url": str(local)}), str(tmp_path / "out")
+    )
+
+    assert seen == [str(local)]

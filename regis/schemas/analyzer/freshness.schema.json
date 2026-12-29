@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://trivoallan.github.io/regis/schemas/analyzer/freshness.schema.json",
+  "$id": "https://raw.githubusercontent.com/SNCFdevelopers/regis/main/regis/schemas/analyzer/freshness.schema.json",
   "title": "freshness.output",
   "description": "Image age and delta versus latest tag.",
   "type": "object",
@@ -12,7 +12,8 @@
     "latest_created",
     "age_days",
     "behind_latest_days",
-    "is_latest"
+    "is_latest",
+    "reproducible_build"
   ],
   "properties": {
     "analyzer": {
@@ -50,6 +51,10 @@
       "type": "boolean",
       "description": "True if the current tag points to the same digest as the 'latest' tag."
     },
+    "reproducible_build": {
+      "type": "boolean",
+      "description": "True if the tag's creation date is pinned to the epoch (reproducible build, e.g. SOURCE_DATE_EPOCH=0); age_days is then null because the date carries no age information."
+    },
     "source": {
       "type": "object",
       "additionalProperties": false,
@@ -59,6 +64,29 @@
         "version": { "type": "string" },
         "checksum": { "type": "string" }
       }
+    },
+    "upstream": {
+      "type": "string",
+      "description": "The upstream repository this analyzer read instead of the analyzed one, e.g. docker.io/library/redis (#991). Absent when the image has no known upstream."
+    },
+    "upstream_source": {
+      "type": "string",
+      "enum": [
+        "meta",
+        "attestation"
+      ],
+      "description": "Where the upstream comes from: --meta upstream, or the source in knock's verified lineage attestation (the source dependency of a SLSA provenance of build type https://knock.dev/buildtypes/transform/v1, or the upstream of a SLSA dependency ingestion statement https://slsa.dev/dependency/v1)."
+    },
+    "upstream_digest": {
+      "type": "string",
+      "description": "The upstream digest the copy or rebuild derived from, as knock's lineage attestation states it."
+    },
+    "upstream_gaps": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Why the upstream could not be read (the analyzer then read the analyzed repository), or why its `latest` could not (`latest_created` is then null)."
     }
   },
   "additionalProperties": false

@@ -1,0 +1,100 @@
+name: CI / Tools Manifest
+
+on:
+  pull_request:
+    paths:
+      - regis/adapters/driven/tools/manifest.yaml
+      - mise.toml
+      - mise.lock
+      - regis/schemas/tools-manifest.schema.json
+      - .github/workflows/extra-tools-manifest.yml
+  schedule:
+    - cron: 0 6 * * 1 # Monday 06:00 UTC — weekly drift check
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - run: pip install pyyaml jsonschema
+
+      - name: Validate manifest against schema
+        run: |
+          python - <<'PY'
+          import json, yaml, jsonschema
+          from pathlib import Path
+          s = json.loads(Path('regis/schemas/tools-manifest.schema.json').read_text())
+          d = yaml.safe_load(Path('regis/adapters/driven/tools/manifest.yaml').read_text())
+          jsonschema.validate(d, s)
+          print('schema OK')
+          PY
+
+      - name: Recompute and verify sha256s
+        run: |
+          python - <<'PY'
+          import hashlib, sys, urllib.request, yaml
+          from pathlib import Path
+          tools = yaml.safe_load(Path('regis/adapters/driven/tools/manifest.yaml').read_text())['tools']
+          bad = []
+          for name, t in tools.items():
+              for arch in ('amd64', 'arm64'):
+                  arch_alt = (t.get('arch_alt') or {}).get(arch, arch)
+                  url = (t['url_template']
+                         .replace('{version}', t['version'])
+                         .replace('{arch_alt}', arch_alt)
+                         .replace('{arch}', arch))
+                  print('GET', url)
+                  data = urllib.request.urlopen(url, timeout=120).read()
+                  # The manifest pins the downloaded asset, as mise.lock does (local ADR 0022).
+                  got = hashlib.sha256(data).hexdigest()
+                  want = t['sha256'][arch]
+                  if got != want:
+                      bad.append((name, arch, want, got))
+          if bad:
+              for n, a, w, g in bad:
+                  print(f'MISMATCH {n}/{a}: manifest={w} actual={g}', file=sys.stderr)
+              sys.exit(1)
+          print('All sha256s OK')
+          PY
+
+  # The platforms regis runs on are Linux: install every locked tool there, checksums verified by
+  # mise, and run it once (local ADR 0022).
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          version: 2026.12.6
+          install_args: --locked
+          cache: false # prove the download and its checksum on every run
+        env:
+          MISE_VERBOSE: "1"
+      - name: Run each tool
+        run: |
+          set -e
+          for t in grype syft regctl cosign gitleaks; do echo "== $t"; mise exec -- "$t" version; done
+          for t in trufflehog dockle hadolint zizmor; do echo "== $t"; mise exec -- "$t" --version; done

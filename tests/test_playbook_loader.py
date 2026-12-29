@@ -52,6 +52,7 @@ class TestIsBundle:
 
     def test_url_is_not_bundle(self):
         assert is_bundle("https://example.com/playbook.yaml") is False
+        assert is_bundle("http://example.com/playbook.yaml") is False
 
     def test_nonexistent_path_is_not_bundle(self, tmp_path):
         assert is_bundle(tmp_path / "does_not_exist") is False
@@ -187,9 +188,7 @@ def test_missing_api_version_raises(tmp_path) -> None:
 
 def test_wrong_kind_raises(tmp_path) -> None:
     content = (
-        "apiVersion: regis.io/v1alpha1\n"
-        "kind: RuleSet\n"
-        "metadata:\n  name: x\nspec: {}\n"
+        "apiVersion: regis.io/v1alpha1\nkind: RuleSet\nmetadata:\n  name: x\nspec: {}\n"
     )
     with pytest.raises(PlaybookVersionError) as exc:
         load_playbook(_write(tmp_path, content))
@@ -198,9 +197,7 @@ def test_wrong_kind_raises(tmp_path) -> None:
 
 def test_unknown_api_version_raises(tmp_path) -> None:
     content = (
-        "apiVersion: regis.io/v9\n"
-        "kind: Playbook\n"
-        "metadata:\n  name: x\nspec: {}\n"
+        "apiVersion: regis.io/v9\nkind: Playbook\nmetadata:\n  name: x\nspec: {}\n"
     )
     with pytest.raises(PlaybookVersionError) as exc:
         load_playbook(_write(tmp_path, content))

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://trivoallan.github.io/regis/schemas/analyzer/endoflife.schema.json",
+  "$id": "https://raw.githubusercontent.com/SNCFdevelopers/regis/main/regis/schemas/analyzer/endoflife.schema.json",
   "title": "endoflife.output",
   "description": "Report containing lifecycle information from endoflife.date.",
   "type": "object",
@@ -28,6 +28,38 @@
     "product": {
       "type": "string",
       "description": "Product slug used to query endoflife.date."
+    },
+    "product_source": {
+      "type": "string",
+      "enum": ["meta", "attestation", "annotation", "label", "upstream", "guess"],
+      "description": "Where the product comes from: --meta analyzers.endoflife.product or the verified declarations attestation (the operator), the manifest annotation or config label io.regis.endoflife.product (the producer), the guess from the upstream repository name (--meta upstream or knock's lineage attestation), or the guess from the analyzed repository name."
+    },
+    "version": {
+      "type": ["string", "null"],
+      "description": "Version matched against the product's cycles. Null when none is declared and the tag holds none."
+    },
+    "version_source": {
+      "enum": ["meta", "attestation", "annotation", "label", "guess", null],
+      "description": "Where the version comes from, as product_source; null when there is no version."
+    },
+    "rejected_inputs": {
+      "type": "array",
+      "description": "Declared values that fail the field's input schema and were not used, --meta included.",
+      "items": {
+        "type": "object",
+        "required": ["source", "field", "error"],
+        "properties": {
+          "source": { "enum": ["meta", "attestation", "annotation", "label"] },
+          "field": { "type": "string" },
+          "error": { "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "declaration_gaps": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Why the declarations attestation could not be read (lookup or verification failure). Empty when it was read, or when there is none."
     },
     "product_found": {
       "type": "boolean",
@@ -62,8 +94,8 @@
           "description": "Release date of the latest version in this cycle."
         },
         "lts": {
-          "type": "boolean",
-          "description": "Whether this is a Long Term Support cycle."
+          "type": ["boolean", "string"],
+          "description": "Whether this is a Long Term Support cycle, or the date it became one (endoflife.date gives a date for some products, such as Node.js)."
         }
       },
       "additionalProperties": false
@@ -91,6 +123,24 @@
         "version": { "type": "string" },
         "checksum": { "type": "string" }
       }
+    },
+    "upstream": {
+      "type": "string",
+      "description": "The upstream repository the product was guessed from, e.g. docker.io/library/redis. Present only when product_source is upstream."
+    },
+    "upstream_source": {
+      "type": "string",
+      "enum": ["meta", "attestation"],
+      "description": "Where the upstream comes from: --meta upstream, or the source in knock's verified lineage attestation (the source dependency of a SLSA provenance of build type https://knock.dev/buildtypes/transform/v1, or the upstream of a SLSA dependency ingestion statement https://slsa.dev/dependency/v1)."
+    },
+    "upstream_digest": {
+      "type": "string",
+      "description": "The upstream digest the copy or rebuild derived from, as knock's lineage attestation states it."
+    },
+    "upstream_gaps": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Why the upstream could not be read; the product was then guessed from the analyzed repository."
     }
   },
   "additionalProperties": false

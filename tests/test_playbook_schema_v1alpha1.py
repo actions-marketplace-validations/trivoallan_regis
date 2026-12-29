@@ -17,15 +17,8 @@ def _load_schema() -> dict:
 
 def _validator() -> jsonschema.Draft202012Validator:
     schema = _load_schema()
-    pb_root = importlib.resources.files("regis.schemas.playbook")
-    jsonlogic = json.loads(
-        pb_root.joinpath("jsonlogic.schema.json").read_text(encoding="utf-8")
-    )
     registry = Registry().with_resources(
-        [
-            (schema["$id"], Resource.from_contents(schema)),
-            ("../jsonlogic.schema.json", Resource.from_contents(jsonlogic)),
-        ]
+        [(schema["$id"], Resource.from_contents(schema))]
     )
     return jsonschema.Draft202012Validator(schema, registry=registry)
 
@@ -102,3 +95,74 @@ def test_criterion_key_allowed_on_rule_entry() -> None:
         },
     }
     _validator().validate(doc)
+
+
+def _signed_by(signers: list) -> dict:
+    doc = json.loads(json.dumps(VALID))
+    doc["spec"]["rules"] = [
+        {
+            "provider": "provenance",
+            "criterion": "signed-by",
+            "options": {"signers": signers},
+        }
+    ]
+    return doc
+
+
+@pytest.mark.parametrize(
+    "signer",
+    [
+        {"identity": "https://example/wf.yml@refs/heads/main", "issuer": "https://i"},
+        {"key": "sha256:" + "0a" * 32},
+    ],
+)
+def test_signed_by_accepts_pairs_and_key_fingerprints(signer) -> None:
+    _validator().validate(_signed_by([signer]))
+
+
+@pytest.mark.parametrize(
+    "signer",
+    [
+        {"key": "sha256:" + "0A" * 32},
+        {"key": "0a" * 32},
+        {"key": "sha256:abc"},
+        {"identity": "https://example/wf.yml"},
+        {"key": "sha256:" + "0a" * 32, "identity": "x"},
+    ],
+)
+def test_signed_by_rejects_malformed_signers(signer) -> None:
+    with pytest.raises(jsonschema.ValidationError):
+        _validator().validate(_signed_by([signer]))
+
+
+def _rule(provider: str, criterion: str, options: dict) -> dict:
+    doc = json.loads(json.dumps(VALID))
+    doc["spec"]["rules"] = [
+        {"provider": provider, "criterion": criterion, "options": options}
+    ]
+    return doc
+
+
+def test_options_of_a_criterion_are_accepted() -> None:
+    _validator().validate(
+        _rule(
+            "cve",
+            "cve-matching",
+            {"where": 'v.FixState == "not-fixed"', "max_count": 0},
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"max_count": 0},  # no filter: the rule would count everything
+        {"where": ""},
+        {"where": "v.KnownExploited", "max_count": -1},
+        {"where": True},
+        {"where": "true", "max_cuont": 0},  # an unknown option was silently ignored
+    ],
+)
+def test_wrong_or_unknown_options_are_refused(options: dict) -> None:
+    with pytest.raises(jsonschema.ValidationError):
+        _validator().validate(_rule("cve", "cve-matching", options))

@@ -10,7 +10,7 @@ must never import ``click``.  The driving CLI adapter in
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from importlib import resources
 from pathlib import Path
 from typing import Any
@@ -19,6 +19,59 @@ import jsonschema
 
 from regis.core.domain.errors import PlaybookError
 
+# Base of the published schema ``$id``; every GitHub-hosted ``$id`` under
+# ``regis/schemas`` must start with it (tests/core/test_playbook_runner.py).
+SCHEMAS_BASE_URI = (
+    "https://raw.githubusercontent.com/SNCFdevelopers/regis/main/regis/schemas/"
+)
+
+
+def _load(pb_path: str) -> dict[str, Any]:
+    """Load one playbook, turning every loading failure into a PlaybookError."""
+    from regis.core.domain.playbook.engine import load_playbook
+    from regis.core.domain.playbook.loader import PlaybookVersionError
+
+    try:
+        return load_playbook(pb_path)
+    except PlaybookVersionError as exc:
+        raise PlaybookError(f"Failed to load playbook '{pb_path}': {exc}") from exc
+    except jsonschema.ValidationError as exc:
+        raise PlaybookError(
+            f"Playbook '{pb_path}' failed schema validation: {exc.message}"
+        ) from exc
+    except OSError as exc:
+        raise PlaybookError(f"Failed to read playbook '{pb_path}': {exc}") from exc
+
+
+def default_playbook_paths() -> tuple[str, ...]:
+    """Return the path of the built-in playbook, evaluated when none is given."""
+    default_pb = resources.files("regis") / "playbooks" / "default"
+    return (str(default_pb),) if default_pb.is_dir() else ()
+
+
+def load_playbooks(
+    playbook_paths: tuple[str, ...],
+    sources: Mapping[str, Mapping[str, Any]] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Load the given playbooks once, keyed by the path they were given as.
+
+    Pass the result to :func:`run_playbooks` as ``preloaded`` so that what was
+    read to prepare a run is what the run evaluates, without a second read.
+
+    Args:
+        playbook_paths: Local playbook files or bundle directories.
+        sources: Where a path came from, by path, when it was pulled from a
+            registry: ``{uri, digest, signer}``. The playbook's result carries it.
+
+    Raises:
+        PlaybookError: When a playbook cannot be loaded or fails validation.
+    """
+    loaded = {path: _load(path) for path in playbook_paths}
+    for path, source in (sources or {}).items():
+        if path in loaded:
+            loaded[path]["source"] = dict(source)
+    return loaded
+
 
 def run_playbooks(
     playbook_paths: tuple[str, ...],
@@ -26,17 +79,20 @@ def run_playbooks(
     *,
     show_rules: bool = False,
     on_progress: Callable[[str], None] | None = None,
+    preloaded: Mapping[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Load and evaluate playbooks, returning the merged final report dict.
 
     Args:
-        playbook_paths: Paths (local or remote URLs) to playbook files/dirs.
+        playbook_paths: Local playbook files or bundle directories.
             When empty, the built-in default playbook is used.
         analysis_report: The analyzer output envelope to evaluate against.
         show_rules: When ``True``, progress messages include per-rule icons.
         on_progress: Optional callback invoked with a progress message string
             for each notable step (playbook load, score summary, rule listing).
             Replaces click echoes — callers provide their own sink.
+        preloaded: Playbooks already loaded by :func:`load_playbooks`, by path.
+            A path found there is not loaded again.
 
     Returns:
         A copy of ``analysis_report`` merged with ``playbooks``, ``playbook``,
@@ -46,38 +102,20 @@ def run_playbooks(
         PlaybookError: When a playbook cannot be loaded, fails schema
             validation, or the path does not exist.
     """
-    from regis.core.domain.playbook.engine import evaluate, load_playbook
-    from regis.core.domain.playbook.loader import PlaybookVersionError
+    from regis.core.domain.playbook.engine import evaluate
 
     def _progress(msg: str) -> None:
         if on_progress is not None:
             on_progress(msg)
 
-    resolved_paths: tuple[str, ...] = playbook_paths
-    if not resolved_paths:
-        default_pb = resources.files("regis") / "playbooks" / "default"
-        if default_pb.is_dir():
-            resolved_paths = (str(default_pb),)
+    resolved_paths = playbook_paths or default_playbook_paths()
 
     playbook_results: list[dict[str, Any]] = []
 
     for pb_path in resolved_paths:
-        is_remote = isinstance(pb_path, str) and (
-            pb_path.startswith("http://") or pb_path.startswith("https://")
-        )
-        action = "Downloading" if is_remote else "Evaluating"
-        _progress(f"  {action} playbook: {pb_path}...")
-
-        try:
-            pb_def = load_playbook(pb_path)
-        except PlaybookVersionError as exc:
-            raise PlaybookError(f"Failed to load playbook '{pb_path}': {exc}") from exc
-        except jsonschema.ValidationError as exc:
-            raise PlaybookError(
-                f"Playbook '{pb_path}' failed schema validation: {exc.message}"
-            ) from exc
-        except OSError as exc:
-            raise PlaybookError(f"Failed to read playbook '{pb_path}': {exc}") from exc
+        pb_def = (preloaded or {}).get(pb_path) or _load(pb_path)
+        shown = (pb_def.get("source") or {}).get("uri", pb_path)
+        _progress(f"  Evaluating playbook: {shown}...")
 
         pb_result = evaluate(pb_def, analysis_report, source_name=Path(pb_path).stem)
         playbook_results.append(pb_result)
@@ -98,6 +136,8 @@ def run_playbooks(
                 icon = "✅" if r["passed"] else "❌"
                 if r["status"] == "incomplete":
                     icon = "⚠️"
+                elif r["status"] == "error":
+                    icon = "‼️"
                 _progress(f"      {icon} [{r['slug']}] {r['message']}")
             _progress("")
 
@@ -118,6 +158,19 @@ def run_playbooks(
     return final_report
 
 
+def promote_first_playbook(report: dict[str, Any]) -> None:
+    """Copy the first playbook's rules, summary, tier and badges to the top level.
+
+    ``--evaluate`` shows these at the top of the report. No-op without playbooks.
+    """
+    if report.get("playbooks"):
+        pb0 = report["playbooks"][0]
+        report["rules"] = pb0.get("rules", [])
+        report["rules_summary"] = pb0.get("rules_summary", {})
+        report["tier"] = pb0.get("tier")
+        report["badges"] = pb0.get("badges", [])
+
+
 def validate_report(report: dict[str, Any]) -> None:
     """Validate a final report against the regis JSON Schema.
 
@@ -132,7 +185,7 @@ def validate_report(report: dict[str, Any]) -> None:
     schemas_dir = resources.files("regis.schemas")
     registry: Any = Registry()
     report_schema = None
-    base_uri = "https://trivoallan.github.io/regis/schemas/"
+    base_uri = SCHEMAS_BASE_URI
 
     def _get_all_schemas(node: Any, prefix: str = "") -> list[tuple[str, Any]]:
         found = []

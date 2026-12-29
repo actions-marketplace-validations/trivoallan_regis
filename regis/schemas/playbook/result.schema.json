@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://trivoallan.github.io/regis/schemas/playbook/result.schema.json",
+  "$id": "https://raw.githubusercontent.com/SNCFdevelopers/regis/main/regis/schemas/playbook/result.schema.json",
   "title": "playbook.result",
   "type": "object",
   "description": "Final playbook result produced by regis, containing metadata and analyzer results.",
@@ -19,6 +19,51 @@
       "type": "string",
       "description": "Tamper-evident sha256 fingerprint of the resolved, enforced ruleset (sha256:<hex>)."
     },
+    "source": {
+      "type": "object",
+      "description": "Where the playbook came from, when it was pulled from a registry (oci://). Absent for a local playbook.",
+      "required": ["uri", "digest", "signer"],
+      "additionalProperties": false,
+      "properties": {
+        "uri": {
+          "type": "string",
+          "pattern": "^oci://",
+          "description": "The reference the playbook was given as, tag or digest."
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "description": "The manifest digest the reference resolved to: the playbook's identity."
+        },
+        "signer": {
+          "description": "The trusted playbook signer whose signature verified: a keyless identity and issuer, or a public key fingerprint. Null only when an unsigned playbook was allowed.",
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["identity", "issuer"],
+              "additionalProperties": false,
+              "properties": {
+                "identity": { "type": "string" },
+                "issuer": { "type": "string" }
+              }
+            },
+            {
+              "type": "object",
+              "required": ["key"],
+              "additionalProperties": false,
+              "properties": {
+                "key": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }
+              }
+            },
+            { "type": "null" }
+          ]
+        },
+        "unsigned_allowed": {
+          "const": true,
+          "description": "Present when --allow-unsigned-playbook let a playbook load that no trusted signer signed."
+        }
+      }
+    },
     "api_version": {
       "type": ["string", "null"],
       "description": "apiVersion of the playbook that produced this result (e.g. \"regis.io/v1alpha1\")."
@@ -34,6 +79,10 @@
     "tier": {
       "type": ["string", "null"],
       "description": "The earned tier (e.g. Gold, Silver, Bronze) based on playbook conditions."
+    },
+    "tier_id": {
+      "type": "string",
+      "description": "Stable identifier of the earned tier, when the playbook declares one. Absent otherwise."
     },
     "badges": {
       "type": "array",
@@ -94,8 +143,8 @@
           },
           "status": {
             "type": "string",
-            "enum": ["passed", "failed", "incomplete"],
-            "description": "Detailed execution status."
+            "enum": ["passed", "failed", "incomplete", "error"],
+            "description": "passed or failed: the condition was computed. incomplete: it read data that is missing. error: it could not be computed (a type error, a bad call), a playbook error that breaches at any --fail-level."
           },
           "message": {
             "type": "string",
@@ -109,6 +158,23 @@
           "criterion": {
             "type": "string",
             "description": "Slug of the criterion template this rule instantiated, when applicable."
+          },
+          "observed": {
+            "type": "object",
+            "description": "Image facts the rule's condition read, keyed by dotted path (results.* or request.*). Large lists and objects are summarized."
+          },
+          "threshold": {
+            "type": "object",
+            "description": "Rule parameters the condition read, keyed by parameter name. Empty when the condition hard-codes its threshold."
+          },
+          "missing_keys": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Data keys the condition needed but could not read. Empty unless status is incomplete."
+          },
+          "error": {
+            "type": "string",
+            "description": "Why the condition could not be computed. Present only when status is error."
           }
         }
       }

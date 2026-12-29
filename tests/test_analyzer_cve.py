@@ -55,7 +55,7 @@ class TestCveAnalyzer:
         slugs = {r["slug"] for r in analyzer.default_criteria()}
         assert {"fix-available", "cve-count"} <= slugs
 
-    def test_analyze_counts_and_targets(self, analyzer):
+    def test_analyze_counts_and_vulnerabilities(self, analyzer):
         report = analyzer.analyze(_ctx(FakeToolRunner(scan_vulnerabilities=_GRYPE)))
 
         assert report["analyzer"] == "cve"
@@ -66,14 +66,29 @@ class TestCveAnalyzer:
         assert report["fixed_count"] == 1
         assert report["repository"] == "library/alpine"
         assert report["tag"] == "3.20"
-        targets = {t["Target"]: t for t in report["targets"]}
-        assert set(targets) == {"apk", "python"}
-        apk_vuln = targets["apk"]["Vulnerabilities"][0]
+        apk_vuln, python_vuln = report["vulnerabilities"]
+        assert (apk_vuln["PkgType"], python_vuln["PkgType"]) == ("apk", "python")
         assert apk_vuln["VulnerabilityID"] == "CVE-2024-0001"
         assert apk_vuln["FixedVersion"] == "1.2.3"
         assert apk_vuln["Severity"] == "CRITICAL"
-        assert targets["python"]["Vulnerabilities"][0]["Severity"] == "NEGLIGIBLE"
+        assert python_vuln["Severity"] == "NEGLIGIBLE"
+        assert apk_vuln["Fixed"] is True
+        assert python_vuln["Fixed"] is False
         analyzer.validate(report)
+
+    @pytest.mark.parametrize(
+        ("fix", "expected"),
+        [({"state": "wont-fix"}, False), ({}, False), (None, False)],
+    )
+    def test_fixed_follows_fix_state(self, analyzer, fix, expected):
+        match = {"vulnerability": {"id": "CVE-1", "severity": "High"}, "artifact": {}}
+        if fix is not None:
+            match["vulnerability"]["fix"] = fix
+        report = analyzer.analyze(
+            _ctx(FakeToolRunner(scan_vulnerabilities={"matches": [match]}))
+        )
+        assert report["vulnerabilities"][0]["PkgType"] == "unknown"
+        assert report["vulnerabilities"][0]["Fixed"] is expected
 
     def test_analyze_propagates_tool_error(self, analyzer):
         class _Boom(FakeToolRunner):
@@ -109,3 +124,43 @@ class TestCveSourceFromDescriptor:
         source = CveAnalyzer._source_from_descriptor({})
         assert "built_at" not in source
         assert isinstance(source["fetched_at"], str) and source["fetched_at"]
+
+
+def test_exploitation_signals_are_kept():
+    match = {
+        "vulnerability": {
+            "id": "CVE-2026-5450",
+            "severity": "Critical",
+            "fix": {"versions": [], "state": "wont-fix"},
+            "epss": [{"cve": "CVE-2026-5450", "epss": 0.005, "percentile": 0.42}],
+            "knownExploited": [
+                {"cve": "CVE-2026-5450", "dateAdded": "2026-11-02"},
+                {"cve": "CVE-2026-5450", "dateAdded": "2026-10-01"},
+            ],
+            "risk": 3.1,
+        },
+        "artifact": {"name": "libc6", "version": "2.36", "type": "deb"},
+    }
+    report = CveAnalyzer().analyze(
+        _ctx(FakeToolRunner(scan_vulnerabilities={"matches": [match]}))
+    )
+    vuln = report["vulnerabilities"][0]
+    assert vuln["FixState"] == "wont-fix"
+    assert vuln["Fixed"] is False
+    assert vuln["KnownExploited"] is True
+    assert vuln["KEVDateAdded"] == "2026-10-01"
+    assert (vuln["EPSS"], vuln["EPSSPercentile"], vuln["Risk"]) == (0.005, 0.42, 3.1)
+
+
+def test_no_exploitation_data_is_not_exploited_and_has_no_score():
+    match = {
+        "vulnerability": {"id": "GHSA-5hrj-7fc3-cmx9", "severity": "High"},
+        "artifact": {"name": "gem", "version": "1", "type": "gem"},
+    }
+    report = CveAnalyzer().analyze(
+        _ctx(FakeToolRunner(scan_vulnerabilities={"matches": [match]}))
+    )
+    vuln = report["vulnerabilities"][0]
+    assert vuln["KnownExploited"] is False
+    assert vuln["FixState"] == "unknown"
+    assert not {"EPSS", "Risk", "KEVDateAdded"} & vuln.keys()

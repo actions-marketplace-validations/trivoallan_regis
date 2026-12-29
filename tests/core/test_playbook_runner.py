@@ -6,8 +6,14 @@ import json
 from pathlib import Path
 
 import pytest
+import responses
 
-from regis.core.application.playbook_runner import run_playbooks, validate_report
+from regis.core.application.playbook_runner import (
+    SCHEMAS_BASE_URI,
+    load_playbooks,
+    run_playbooks,
+    validate_report,
+)
 from regis.core.domain.errors import PlaybookError
 
 _REPORT = json.loads(
@@ -45,3 +51,54 @@ def test_run_playbooks_unknown_path_raises_playbook_error():
 def test_validate_report_raises_playbook_error_on_invalid():
     with pytest.raises(PlaybookError):
         validate_report({"not": "a regis report"})
+
+
+def test_schema_ids_share_the_registered_base_uri():
+    """A schema ``$id`` on GitHub and ``SCHEMAS_BASE_URI`` must move together."""
+    schemas = Path(__file__).parents[2] / "regis" / "schemas"
+    github_ids = {
+        path.relative_to(schemas).as_posix(): schema_id
+        for path in schemas.rglob("*.json")
+        if (
+            schema_id := json.loads(path.read_text(encoding="utf-8")).get("$id", "")
+        ).startswith("https://raw.githubusercontent.com/")
+    }
+    assert github_ids, "no GitHub-hosted $id found under regis/schemas"
+    stray = {
+        rel: schema_id
+        for rel, schema_id in github_ids.items()
+        if not schema_id.startswith(SCHEMAS_BASE_URI)
+    }
+    assert not stray, f"$id outside {SCHEMAS_BASE_URI}: {stray}"
+
+
+@responses.activate
+def test_run_playbooks_refuses_plain_http_before_any_request():
+    with pytest.raises(PlaybookError, match="http://example.com/playbook.yaml"):
+        run_playbooks(("http://example.com/playbook.yaml",), _envelope())
+    assert not responses.calls
+
+
+@responses.activate
+def test_run_playbooks_refuses_a_url():
+    """An https:// playbook is refused: it brings no integrity nor publisher."""
+    with pytest.raises(PlaybookError, match="regis playbook push"):
+        run_playbooks(("https://example.com/playbook.yaml",), _envelope())
+    assert not responses.calls
+
+
+def test_load_playbooks_attaches_the_source_of_a_pulled_playbook(tmp_path):
+    """A playbook pulled from a registry carries where it came from to its result."""
+    import shutil
+    from importlib import resources
+
+    bundle = tmp_path / "sha256-abc"
+    shutil.copytree(str(resources.files("regis") / "playbooks" / "default"), bundle)
+    source = {
+        "uri": "oci://r.example/p:1",
+        "digest": "sha256:" + "a" * 64,
+        "signer": {"key": "sha256:" + "b" * 64},
+    }
+    loaded = load_playbooks((str(bundle),), {str(bundle): source})
+    report = run_playbooks((str(bundle),), _envelope(), preloaded=loaded)
+    assert report["playbook"]["source"] == source

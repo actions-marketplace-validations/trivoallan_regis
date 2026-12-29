@@ -7,7 +7,9 @@ from unittest.mock import patch
 
 from click.testing import CliRunner
 
+from regis.core.model.report import REPORT_SCHEMA_VERSION
 from regis.adapters.driving.cli.cli import main
+from regis.core.domain.analyzers.base import BaseAnalyzer
 from regis.core.domain.context import AnalysisContext
 
 
@@ -419,11 +421,11 @@ class TestAnalyzeCacheAndFail:
             # path must backfill it before validation, and the saved report
             # carries it.
             saved = json.loads((cache_dir / "report.json").read_text(encoding="utf-8"))
-            assert saved["schemaVersion"] == 5
+            assert saved["schemaVersion"] == REPORT_SCHEMA_VERSION
 
     @patch("regis.adapters.driving.cli.commands.analyze.RegistryClient")
-    @patch("regis.adapters.driving.cli.commands.analyze.validate_report")
-    @patch("regis.adapters.driving.cli.commands.analyze.run_playbooks")
+    @patch("regis.core.application.evaluate.validate_report")
+    @patch("regis.core.application.evaluate.run_playbooks")
     def test_analyze_cache_hit_evaluate_fail_exits_on_breach(
         self,
         mock_run_playbooks,
@@ -478,12 +480,20 @@ class TestAnalyzeCacheAndFail:
             cache_dir.mkdir(parents=True)
             (cache_dir / "report.json").write_text(json.dumps(cached_report))
 
-            result = runner.invoke(
-                main, ["analyze", "nginx:latest", "--cache", "--evaluate", "--fail"]
-            )
+            # No installed analyzer is read by the default playbook here, so the
+            # cached report covers what it judges and counts as a hit.
+            with patch(
+                "regis.adapters.driving.cli.commands.analyze._discover_analyzers",
+                return_value={"dummy": BaseAnalyzer},
+            ):
+                result = runner.invoke(
+                    main,
+                    ["analyze", "nginx:latest", "--cache", "--evaluate", "--fail"],
+                )
 
         assert result.exit_code == 1
         assert "rule breaches" in result.output
+        assert "Using cached report" in result.output
 
     @patch("regis.adapters.driving.cli.commands.analyze.RegistryClient")
     @patch("regis.adapters.driving.cli.commands.analyze._discover_analyzers")
@@ -738,7 +748,8 @@ class TestQuietFlag:
     @patch("regis.adapters.driving.cli.commands.analyze.RegistryClient")
     @patch("regis.adapters.driving.cli.commands.analyze._discover_analyzers")
     def test_quiet_suppresses_progress_lines(self, mock_discover, mock_client):
-        mock_discover.return_value = {"dummy": self._make_dummy_analyzer("dummy")}
+        # The default playbook reads `oci`; an analyzer no playbook reads is left out.
+        mock_discover.return_value = {"oci": self._make_dummy_analyzer("oci")}
         mock_client.return_value.get_digest.return_value = None
 
         runner = CliRunner()
@@ -935,6 +946,34 @@ class TestAnalyzeSummary:
         assert "all pass ✓" in out
         assert "✗" not in out
 
+    def test_render_verdict_block_lists_condition_errors(self, capsys):
+        import re
+
+        from regis.adapters.driving.cli.commands.analyze import _render_verdict_block
+
+        _render_verdict_block(
+            {
+                "playbooks": [
+                    {
+                        "rules_summary": {"score": 0, "total": 1, "passed": 0},
+                        "rules": [
+                            {
+                                "slug": "bad",
+                                "passed": False,
+                                "level": "info",
+                                "status": "error",
+                                "message": "Condition error: x",
+                            }
+                        ],
+                    }
+                ]
+            },
+            quiet=False,
+        )
+        out = re.sub(r"\x1b\[[0-9;]*m", "", capsys.readouterr().err)
+        assert "1 error" in out
+        assert "‼" in out and "[bad]" in out and "Condition error: x" in out
+
     def test_render_verdict_block_failed_rules_listed(self, capsys):
         import re
 
@@ -1081,7 +1120,8 @@ class TestAnalyzeSummary:
     ):
         import importlib.resources
 
-        mock_discover.return_value = {"dummy": self._make_dummy_analyzer("dummy")}
+        # The default playbook reads `oci`; an analyzer no playbook reads is left out.
+        mock_discover.return_value = {"oci": self._make_dummy_analyzer("oci")}
         mock_client.return_value.get_digest.return_value = None
 
         pb = importlib.resources.files("regis") / "playbooks" / "default"

@@ -1,0 +1,162 @@
+# Tools outside uv, pinned with their checksums in mise.lock (ADR-0025). Renovate moves them and
+# refreshes mise.lock (local ADR 0022).
+[settings]
+lockfile = true
+lockfile_platforms = ["linux-x64", "linux-arm64", "macos-arm64", "macos-x64"]
+
+[tools]
+gitleaks = "8.30.1"
+zizmor = "1.33.1"
+
+# The tools regis runs. mise.lock is their single source (local ADR 0022): `mise run tools-manifest`
+# copies their version and checksums into regis/adapters/driven/tools/manifest.yaml, which the
+# image and the lazy fetcher read. The github backend names each Linux asset, so the URL in the
+# lock is the one the manifest renders.
+# syft and grype also run `mise run security` (ADR-0019), on every platform.
+[tools."github:anchore/syft"]
+version = "1.57.2"
+bin = "syft"
+platforms.linux-x64 = { asset_pattern = "syft_*_linux_amd64.tar.gz" }
+platforms.linux-arm64 = { asset_pattern = "syft_*_linux_arm64.tar.gz" }
+platforms.macos-x64 = { asset_pattern = "syft_*_darwin_amd64.tar.gz" }
+platforms.macos-arm64 = { asset_pattern = "syft_*_darwin_arm64.tar.gz" }
+
+[tools."github:anchore/grype"]
+version = "0.122.1"
+bin = "grype"
+platforms.linux-x64 = { asset_pattern = "grype_*_linux_amd64.tar.gz" }
+platforms.linux-arm64 = { asset_pattern = "grype_*_linux_arm64.tar.gz" }
+platforms.macos-x64 = { asset_pattern = "grype_*_darwin_amd64.tar.gz" }
+platforms.macos-arm64 = { asset_pattern = "grype_*_darwin_arm64.tar.gz" }
+
+# Only in the image and the fetcher, both Linux: `os` keeps them off macOS workstations.
+[tools."github:trufflesecurity/trufflehog"]
+version = "3.95.3"
+bin = "trufflehog"
+os = ["linux"]
+platforms.linux-x64 = { asset_pattern = "trufflehog_*_linux_amd64.tar.gz" }
+platforms.linux-arm64 = { asset_pattern = "trufflehog_*_linux_arm64.tar.gz" }
+
+[tools."github:regclient/regclient"]
+version = "0.11.5"
+bin = "regctl"
+os = ["linux"]
+platforms.linux-x64 = { asset_pattern = "regctl-linux-amd64" }
+platforms.linux-arm64 = { asset_pattern = "regctl-linux-arm64" }
+
+[tools."github:goodwithtech/dockle"]
+version = "0.4.15"
+bin = "dockle"
+os = ["linux"]
+platforms.linux-x64 = { asset_pattern = "dockle_*_Linux-64bit.tar.gz" }
+platforms.linux-arm64 = { asset_pattern = "dockle_*_Linux-ARM64.tar.gz" }
+
+[tools."github:hadolint/hadolint"]
+version = "2.12.0"
+bin = "hadolint"
+os = ["linux"]
+platforms.linux-x64 = { asset_pattern = "hadolint-Linux-x86_64" }
+platforms.linux-arm64 = { asset_pattern = "hadolint-Linux-arm64" }
+
+# The fetcher's cosign; final-full copies it from the sigstore image instead.
+[tools."github:sigstore/cosign"]
+version = "3.1.3"
+bin = "cosign"
+os = ["linux"]
+platforms.linux-x64 = { asset_pattern = "cosign-linux-amd64" }
+platforms.linux-arm64 = { asset_pattern = "cosign-linux-arm64" }
+
+# Task runner (local ADR 0019). The CI calls only these tasks: `mise tasks` lists them.
+
+[tasks.setup]
+description = "A fresh checkout: the pinned tools, then the Python and npm dependencies (ADR-0031)"
+run = """
+mise install --locked
+uv sync
+npm ci
+"""
+
+[tasks.build]
+description = "The artifact a release ships: both image variants, built and smoke-tested (ADR-0031)"
+depends = ["image"]
+
+[tasks.check]
+description = "Before pushing: what the pull request gate blocks on, without Docker, then ontrack check (ADR-0031)"
+depends = ["lint", "test", "audit", "security"]
+run = "npx --no-install ontrack check"
+
+[tasks.lint]
+description = "ruff, mypy, hexagonal boundaries, docs/reference up to date, repository guards"
+depends = ["reference"]
+run = """
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy regis
+uv run lint-imports
+uv run python scripts/tools_manifest.py --check
+test -z "$(git status --porcelain -- docs/reference)" || { git status --short -- docs/reference; echo "docs/reference is stale: run 'mise run reference' and commit."; exit 1; }
+! git ls-files -- 'docs/superpowers/plans/**' | grep . || { echo "execution plans committed"; exit 1; }
+"""
+
+[tasks.tools-manifest]
+description = "Copy the versions and checksums of mise.lock into the tools manifest, after `mise lock` (local ADR 0022)"
+run = "uv run python scripts/tools_manifest.py"
+
+[tasks.reference]
+description = "Regenerate the rules and schemas reference (the rules README.md is hand-written)"
+run = '''
+rm -rf docs/reference/schemas
+mkdir -p docs/reference/rules
+find docs/reference/rules -mindepth 2 -name '*.md' -delete
+uv run regis rules list -f markdown -D docs/reference/rules
+for cat in $(find regis/schemas -mindepth 1 -maxdepth 1 -type d ! -name __pycache__ -exec basename {} \; | sort); do
+  mkdir -p "docs/reference/schemas/$cat"
+  uv run generate-schema-doc --config-file docs/json-schema-for-humans.config.json \
+    "regis/schemas/$cat" "docs/reference/schemas/$cat"
+done
+'''
+
+[tasks.diagrams]
+description = "Validate the LikeC4 model and regenerate its Mermaid views (ADR-0010)"
+run = """
+npx --no-install likec4 validate docs/architecture/model
+npx --no-install likec4 gen mermaid -o docs/architecture/model/views docs/architecture/model
+"""
+
+[tasks.test]
+description = "Tests and branch coverage (90 %)"
+run = "uv run python -m pytest"
+
+[tasks.security]
+description = "Grype, as in security.yml: fails on a fixable critical vulnerability, dev dependencies included (ADR-0019)"
+run = """
+syft . -q -o cyclonedx-json=sbom.cdx.json
+s=0; grype sbom:sbom.cdx.json --fail-on critical --only-fixed || s=$?
+rm -f sbom.cdx.json
+exit $s
+"""
+
+[tasks.audit]
+description = "zizmor on the workflows, pinned by mise (ADR-0011)"
+run = "zizmor .github/workflows"
+
+[tasks.hooks]
+description = "Run gitleaks, pinned by mise, before each commit (ADR-0015)"
+run = "git config core.hooksPath .githooks"
+
+[tasks.image]
+description = "Build and smoke-test both variants (the same as .github/images.json)"
+run = """
+docker build --build-arg VARIANT=slim -t regis:ci .
+CI_IMAGE=regis:ci mise run smoke
+docker build --build-arg VARIANT=full -t regis:ci-full .
+CI_IMAGE=regis:ci-full mise run smoke
+"""
+
+[tasks.smoke]
+description = "Check that an image starts: CI_IMAGE=<ref> mise run smoke"
+run = 'docker run --rm "${CI_IMAGE:-regis:ci}" version'
+
+[tasks.settings]
+description = "Apply .github/settings.json to the repository"
+run = ".github/apply-settings.sh"

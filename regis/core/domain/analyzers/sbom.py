@@ -86,6 +86,8 @@ class SbomAnalyzer(BaseAnalyzer):
 
     name = "sbom"
     schema_file = "analyzer/sbom.schema.json"
+    tool = "syft"
+    depends_on = "image"
 
     @classmethod
     def default_criteria(cls) -> list[dict[str, Any]]:
@@ -95,7 +97,7 @@ class SbomAnalyzer(BaseAnalyzer):
                 "description": "Image must provide a Software Bill of Materials.",
                 "level": "warning",
                 "tags": ["compliance"],
-                "condition": {"==": [{"var": "results.sbom.has_sbom"}, True]},
+                "condition": "results.sbom.has_sbom == true",
                 "messages": {
                     "pass": "SBOM is available for this image.",  # nosec B105
                     "fail": "No SBOM could be generated or found for this image.",
@@ -110,16 +112,7 @@ class SbomAnalyzer(BaseAnalyzer):
                 "level": "critical",
                 "tags": ["compliance", "licensing"],
                 "params": {"blocklist": []},
-                "condition": {
-                    "!": [
-                        {
-                            "intersects": [
-                                {"var": "results.sbom.licenses"},
-                                {"var": "criterion.params.blocklist"},
-                            ]
-                        }
-                    ]
-                },
+                "condition": "!results.sbom.licenses.exists(l, l in criterion.params.blocklist)",
                 "messages": {
                     "pass": "No blocked licenses detected across ${results.sbom.total_components} components.",  # nosec B105
                     "fail": "Blocked license(s) detected: ${results.sbom.copyleft_licenses}",

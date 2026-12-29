@@ -5,14 +5,14 @@ from __future__ import annotations
 import logging
 import re
 import warnings
+from datetime import datetime, timezone
 from typing import Any
 
-import json_logic
-from json_logic import jsonLogic
+from celpy.evaluation import CELEvalError
 
-from regis.core.domain.playbook.context import MissingDataTracker, _build_context
+from regis.core.domain.playbook.context import _build_context
+from regis.core.domain.rules import cel
 from regis.core.domain.rules.fingerprint import ruleset_fingerprint
-from regis.utils.predicates import is_empty, is_falsy, is_truthy, is_url, matches
 
 logger = logging.getLogger(__name__)
 
@@ -100,12 +100,7 @@ def get_criterion_templates(analyzers_present: list[str]) -> list[dict[str, Any]
             "params": {
                 "domains": ["docker.io", "registry-1.docker.io", "quay.io", "ghcr.io"]
             },
-            "condition": {
-                "in": [
-                    {"var": "request.registry"},
-                    {"var": "criterion.params.domains"},
-                ]
-            },
+            "condition": "request.registry in criterion.params.domains",
             "messages": {
                 "pass": "Image registry domain '${request.registry}' is in the domains list.",  # nosec B105
                 "fail": "Image registry domain '${request.registry}' is not in the domains list.",
@@ -287,77 +282,133 @@ def resolve_rules(
     return list(final_dict.values())
 
 
-def _add_custom_operations():
-    """Add custom regis-specific operations to jsonLogic."""
-    # intersects: any element of a is in b
-    # Usage: {"intersects": [["val1", "val2"], ["val2", "val3"]]} -> True
-    json_logic.add_operation(
-        "intersects",
-        lambda a, b: (
-            any(x in b for x in a)
-            if isinstance(a, list) and isinstance(b, list)
-            else False
-        ),
-    )
-
-    # contains_all: all elements of b are in a
-    # Usage: {"contains_all": [["val1", "val2", "val3"], ["val1", "val2"]]} -> True
-    json_logic.add_operation(
-        "contains_all",
-        lambda a, b: (
-            all(x in a for x in b)
-            if isinstance(a, list) and isinstance(b, list)
-            else False
-        ),
-    )
-
-    # subset: all elements of a are in b
-    # Usage: {"subset": [["val1", "val2"], ["val1", "val2", "val3"]]} -> True
-    json_logic.add_operation(
-        "subset",
-        lambda a, b: (
-            all(x in b for x in a)
-            if isinstance(a, list) and isinstance(b, list)
-            else False
-        ),
-    )
-
-    # keys: get keys of a dictionary
-    # Usage: {"keys": [{"var": "labels"}]} -> ["key1", "key2"]
-    json_logic.add_operation(
-        "keys", lambda a: list(a.keys()) if isinstance(a, dict) else []
-    )
-
-    # get: get a value from a dictionary by key
-    # Usage: {"get": [{"var": "results.cve"}, "critical_count"]}
-    json_logic.add_operation(
-        "get",
-        lambda data, key: data.get(key) if isinstance(data, dict) else None,
-    )
-
-    # env_contains: any string in b is a substring of any string in a
-    # Usage: {"env_contains": [{"var": "results.oci.platforms.0.env"}, ["DEBUG", "SECRET"]]}
-    json_logic.add_operation(
-        "env_contains",
-        lambda a, b: (
-            any(any(sub in s for s in a) for sub in b)
-            if isinstance(a, list) and isinstance(b, list)
-            else False
-        ),
-    )
-
-    # Meta/string helpers — meta values arrive as strings, so these make rule
-    # conditions over `metadata.*` ergonomic. All are defensive (falsy on
-    # unexpected input). See regis/utils/predicates.py.
-    json_logic.add_operation("is_true", is_truthy)
-    json_logic.add_operation("is_false", is_falsy)
-    json_logic.add_operation("is_url", is_url)
-    json_logic.add_operation("is_empty", is_empty)
-    json_logic.add_operation("is_set", lambda a: not is_empty(a))
-    json_logic.add_operation("matches", matches)
+def days_until(value: Any) -> int | None:
+    """Days from today (UTC) to an ISO date or date-time; ``None`` for anything else."""
+    if not isinstance(value, str):
+        return None
+    try:
+        when = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return (when.date() - datetime.now(timezone.utc).date()).days
 
 
-_add_custom_operations()
+def _cel_days_until(value: Any) -> Any:
+    """``days_until(date) >= 30`` in a condition."""
+    days = days_until(cel.to_python(value))
+    if days is None:
+        return CELEvalError(f"days_until: {value!r} is not an ISO date")
+    return cel.ct.IntType(days)
+
+
+cel.register_function("days_until", _cel_days_until)
+
+
+_FACT_PREFIXES = ("results.", "request.")
+_PARAM_PREFIXES = ("criterion.params.",)
+_MAX_LISTED = 10
+_ABSENT = object()
+
+
+def _resolve(context: dict[str, Any], dotted: str) -> Any:
+    """Walk a dotted path through nested dicts and lists; ``_ABSENT`` if it does not resolve."""
+    value: Any = context
+    for part in dotted.split("."):
+        if isinstance(value, dict) and part in value:
+            value = value[part]
+        elif isinstance(value, list) and part.isdigit() and int(part) < len(value):
+            value = value[int(part)]
+        else:
+            return _ABSENT
+    return value
+
+
+def _summarize(value: Any) -> Any:
+    """Keep scalars and short scalar lists; summarize the rest so report.json stays small."""
+    # ponytail: size cap, not a renderer — expand per-type if operators need list contents
+    if isinstance(value, list):
+        if len(value) <= _MAX_LISTED and all(
+            not isinstance(v, (dict, list)) for v in value
+        ):
+            return value
+        return f"<list of {len(value)}>"
+    if isinstance(value, dict):
+        return f"<object with {len(value)} keys>"
+    return value
+
+
+def _collapse_lists(read: frozenset[str]) -> set[str]:
+    """Replace the reads of a long list's items by the list itself.
+
+    A comprehension reads every item (``v.Severity`` for each vulnerability):
+    past :data:`_MAX_LISTED` items, the list is the fact, not its items.
+    """
+    indices: dict[str, set[str]] = {}
+    for key in read:
+        parts = key.split(".")
+        for i, part in enumerate(parts):
+            if part.isdigit():
+                indices.setdefault(".".join(parts[:i]), set()).add(part)
+                break
+    long = {path for path, seen in indices.items() if len(seen) > _MAX_LISTED}
+    if not long:
+        return set(read)
+    return {next((p for p in long if k.startswith(p + ".")), k) for k in read}
+
+
+def _explain(
+    read: frozenset[str], context: dict[str, Any]
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Read the observed facts and the threshold from the keys a condition accessed.
+
+    Only the deepest accessed keys count (``results.cve`` is a step towards
+    ``results.cve.fixed_count``, not a fact). Missing keys are left out: they are
+    reported in ``missing_keys``.
+    """
+    keys = sorted(_collapse_lists(read))
+    leaves = [k for k in keys if not any(o.startswith(k + ".") for o in keys)]
+    observed: dict[str, Any] = {}
+    threshold: dict[str, Any] = {}
+    for key in leaves:
+        value = _resolve(context, key)
+        if value is _ABSENT or value is None:
+            continue
+        if key.startswith(_FACT_PREFIXES):
+            observed[key] = _summarize(value)
+        else:
+            param = next(
+                (key[len(p) :] for p in _PARAM_PREFIXES if key.startswith(p)), None
+            )
+            if param is not None:
+                threshold[param] = value
+    return observed, threshold
+
+
+def _incomplete_message(missing_keys: list[str]) -> str:
+    """The message of a rule that read missing data: it was not checked."""
+    if not missing_keys:
+        return "Not evaluated: the condition could not be computed."
+    return f"Not evaluated: missing {', '.join(missing_keys)}."
+
+
+#: Top-level report keys a criterion condition can read, besides `criterion`.
+_CEL_ROOTS = ("request", "results", "metadata")
+
+
+def _evaluate_rule(rule: dict[str, Any], base: dict[str, Any]) -> cel.Outcome:
+    """Evaluate one rule's condition against the converted report."""
+    try:
+        source = cel.splice(
+            rule.get("condition"),  # type: ignore[arg-type]
+            rule.get("params"),
+            rule.get("expression_params"),
+        )
+        condition = cel.compile_condition(source)
+    except cel.ConditionSyntaxError as exc:
+        return cel.Outcome(cel.ERROR, error=str(exc))
+    return condition.evaluate({**base, "criterion": cel.to_cel(rule, "criterion")})
 
 
 def evaluate_rules(
@@ -387,40 +438,44 @@ def evaluate_rules(
     # Filter out disabled rules first
     enabled_rules = [r for r in final_rules if r.get("enable", True)]
 
+    # The report is converted to CEL once; each rule only adds its criterion.
+    base = {key: cel.to_cel(report.get(key) or {}, key) for key in _CEL_ROOTS}
+
     for rule in enabled_rules:
-        # Inject the current rule into the flattened context under both keys.
-        # `criterion` is the new vocabulary; `rule` is kept as a legacy alias so
-        # existing conditions/messages referencing {"var": "rule.params.x"}
-        # keep working. Both point at the same object.
+        # `criterion` is the current rule: conditions and messages read their
+        # parameters as `criterion.params.<name>`.
         flat_context["criterion"] = rule
-        flat_context["rule"] = rule
+        outcome = _evaluate_rule(rule, base)
+        status = outcome.status
+        passed = status == cel.PASSED
 
-        condition = rule.get("condition", {})
-        tracker = MissingDataTracker(flat_context)
-        try:
-            passed = bool(jsonLogic(condition, tracker))
-        except Exception as exc:  # noqa: BLE001
+        if status == cel.INCOMPLETE:
+            # Neither the pass nor the fail message holds: the rule was not
+            # checked. "Blocked license(s) detected" when the SBOM did not run
+            # would be false.
+            message_resolved = _incomplete_message(list(outcome.missing))
+        elif status == cel.ERROR:
+            # The condition is wrong (a type error, a bad call): a playbook
+            # error, not a verdict on the image.
             logger.warning(
-                "Rule '%s' evaluation error: %s", rule.get("slug", "unknown"), exc
+                "Rule '%s' condition error: %s",
+                rule.get("slug", "unknown"),
+                outcome.error,
             )
-            passed = False
-
-        status = (
-            "incomplete"
-            if tracker.missing_accessed
-            else ("passed" if passed else "failed")
-        )
-
-        messages = rule.get("messages", {})
-        message_tmpl = messages.get("pass" if passed else "fail", "")
-        message_resolved = _interpolate_string(message_tmpl, flat_context)
+            message_resolved = f"Condition error: {outcome.error}"
+        else:
+            messages = rule.get("messages", {})
+            message_tmpl = messages.get("pass" if passed else "fail", "")
+            message_resolved = _interpolate_string(message_tmpl, flat_context)
 
         involved_analyzers = set()
-        for key in tracker.accessed_keys:
+        for key in outcome.read:
             if key.startswith("results."):
                 parts = key.split(".")
                 if len(parts) > 1:
                     involved_analyzers.add(parts[1])
+
+        observed, threshold = _explain(outcome.read, {**report, "criterion": rule})
 
         entry = {
             "slug": rule.get("slug", ""),
@@ -431,7 +486,12 @@ def evaluate_rules(
             "status": status,
             "message": message_resolved,
             "analyzers": sorted(involved_analyzers),
+            "observed": observed,
+            "threshold": threshold,
+            "missing_keys": list(outcome.missing),
         }
+        if outcome.error:
+            entry["error"] = outcome.error
         if rule.get("criterion"):
             entry["criterion"] = rule["criterion"]
         results.append(entry)

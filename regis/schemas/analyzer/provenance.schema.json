@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://trivoallan.github.io/regis/schemas/analyzer/provenance.schema.json",
+  "$id": "https://raw.githubusercontent.com/SNCFdevelopers/regis/main/regis/schemas/analyzer/provenance.schema.json",
   "title": "provenance.output",
   "description": "Build provenance and supply-chain attestation information.",
   "type": "object",
@@ -34,7 +34,82 @@
     },
     "has_cosign_signature": {
       "type": "boolean",
-      "description": "True if a Cosign signature was found."
+      "description": "True if at least one cosign signature (legacy tag or Sigstore bundle referrer) was discovered on the digest the reference resolves to. Discovery alone, not proof: see `verified_signers`."
+    },
+    "signatures": {
+      "type": "array",
+      "description": "Signatures discovered on the subject digest.",
+      "items": {
+        "type": "object",
+        "required": ["format", "location", "verified"],
+        "properties": {
+          "format": {
+            "type": "string",
+            "enum": ["legacy-tag", "sigstore-bundle"],
+            "description": "cosign v2 `.sig` tag layer, or cosign v3 Sigstore bundle referrer."
+          },
+          "location": {
+            "type": "string",
+            "description": "The `sha256-<hex>.sig` tag, or the referrer manifest digest."
+          },
+          "verified": {
+            "type": "boolean",
+            "description": "True when cosign confirmed this signature: for the signer its certificate claims, or, for the only signature without a certificate, with one of the trusted public keys."
+          },
+          "keys": {
+            "type": "array",
+            "items": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+            "description": "Fingerprints of the trusted public keys that verified the image, when this is its only signature without a certificate. cosign checks an image against a key, not one signature: with several such signatures, none is credited and the keys appear in `verified_signers` only."
+          },
+          "identity": {
+            "type": "string",
+            "description": "Certificate identity (SAN). Present only when verified."
+          },
+          "issuer": {
+            "type": "string",
+            "description": "OIDC issuer of the certificate. Present only when verified."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "verified_signers": {
+      "type": "array",
+      "description": "Distinct signers of verified signatures, matched by the `signed-by` criterion: a keyless signer as its certificate identity and OIDC issuer, a key signer as the fingerprint of its public key.",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": ["identity", "issuer"],
+            "properties": {
+              "identity": { "type": "string" },
+              "issuer": { "type": "string" }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": ["key"],
+            "properties": {
+              "key": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "description": "`sha256:` and the hex SHA-256 of the public key's DER SubjectPublicKeyInfo."
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "signatures_complete": {
+      "type": ["boolean", "null"],
+      "description": "True when every lookup and verification ran; null when one could not (see `signature_gaps`)."
+    },
+    "signature_gaps": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Lookups or verifications that could not run (registry error, cosign missing, trust root unreachable)."
     },
     "source_tracked": {
       "type": "boolean",

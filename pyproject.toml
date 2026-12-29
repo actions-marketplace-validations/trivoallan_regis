@@ -1,26 +1,27 @@
 [build-system]
-requires = ["setuptools>=80", "setuptools-scm[simple]>=10.0.5"]
+requires = ["setuptools>=80", "setuptools-scm[simple]>=10.3.4"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "regis"
-version = "0.38.0"
+version = "0.46.0"
 description = "Container Security & Policy-as-Code Orchestration. Unified analysis, custom playbooks, and highly customizable interactive reports for production-ready CI/CD."
 readme = "README.md"
 requires-python = ">=3.10"
-license = "MIT"
+license = "Apache-2.0"
 authors = [{ name = "Tristan Rivoallan" }]
 dependencies = [
-  "click>=8.1",
+  "click>=8.5.1",
   "requests>=2.32.2",
   "jsonschema>=4.20",
   "semver>=3.0",
-  "json-logic-qubit>=0.9",
-  "pyyaml>=6.0",
+  "cel-python>=0.5.0",
+  "pyyaml>=6.0.4",
   "jinja2>=3.1",
   "cookiecutter>=2.5",
   "referencing>=0.28.4",
   "ruamel.yaml>=0.18",
+  "cryptography>=51.0.1",
 ]
 
 [project.scripts]
@@ -37,6 +38,7 @@ size = "regis.core.domain.analyzers.size:SizeAnalyzer"
 freshness = "regis.core.domain.analyzers.freshness:FreshnessAnalyzer"
 provenance = "regis.core.domain.analyzers.provenance:ProvenanceAnalyzer"
 sbom = "regis.core.domain.analyzers.sbom:SbomAnalyzer"
+document = "regis.core.domain.analyzers.document:DocumentAnalyzer"
 hadolint = "regis.core.domain.analyzers.hadolint:HadolintAnalyzer"
 dockle = "regis.core.domain.analyzers.dockle:DockleAnalyzer"
 metadata = "regis.core.domain.analyzers.metadata:MetadataAnalyzer"
@@ -44,18 +46,17 @@ secrets = "regis.core.domain.analyzers.secrets:SecretsAnalyzer"
 
 [dependency-groups]
 dev = [
-  "pytest>=7.4",
+  "pytest>=9.2.0",
   "pytest-cov>=4.1",
-  "responses>=0.24",
-  "genbadge[coverage]>=1.1",
-  "httpx>=0.28",
+  "responses>=0.26.3",
+  "httpx>=0.29.0",
   "ruff",
-  "jsonschema2md",
   "json-schema-for-humans",
   "types-PyYAML",
   "types-requests",
   "types-jsonschema",
   "import-linter>=2.11",
+  "mypy==2.4.1",
 ]
 
 [tool.uv]
@@ -63,7 +64,7 @@ dev = [
 # apply when a dependency actually pulls the package (some, like chardet, are
 # dormant guards today).
 constraint-dependencies = [
-  "urllib3>=2.7.0",
+  "urllib3>=2.8.0",
   "idna>=3.15",
   "pillow>=12.2.0",
   "chardet>=5.0.0",
@@ -90,10 +91,11 @@ regis = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "--cov=regis --cov-report=term-missing --cov-report=html --cov-report=xml --cov-fail-under=90"
+addopts = "-ra --strict-markers --cov --cov-report=term-missing --cov-fail-under=90"
 
 [tool.coverage.run]
 source = ["regis"]
+branch = true
 omit = ["regis/cookiecutters/*"]
 
 [tool.coverage.report]
@@ -120,17 +122,26 @@ layers = [
   "regis.core.model",
 ]
 
+[[tool.importlinter.contracts]]
+name = "utils stay below the adapters"
+type = "forbidden"
+source_modules = ["regis.utils"]
+forbidden_modules = ["regis.adapters"]
+
 [tool.mypy]
 python_version = "3.10"
 warn_unused_configs = true
 ignore_missing_imports = true
+# Cookiecutter template directories (e.g. "mr-evidence") are not importable
+# Python packages; mypy aborts on their names when given the regis/ directory.
+exclude = ["^regis/cookiecutters/"]
 
 [[tool.mypy.overrides]]
-module = ["yaml.*", "requests.*", "json_logic.*", "referencing.*"]
+module = ["yaml.*", "requests.*", "referencing.*"]
 ignore_missing_imports = true
 
-# Workaround for a mypy 1.19.1 internal AssertionError when trunk lints
-# downstream importers in isolation. follow_imports=skip avoids the
+# Workaround for a mypy 1.19.1 internal AssertionError when a file-by-file run
+# lints downstream importers in isolation. follow_imports=skip avoids the
 # cross-ref lookup that crashes, without silencing type errors in the
 # module itself (which is still checked when targeted directly).
 # regis.core.domain.analyzers.base is included because it imports the stdlib `warnings`
@@ -147,3 +158,8 @@ module = [
   "regis.utils.predicates",
 ]
 follow_imports = "skip"
+
+[tool.ruff.lint]
+# Repris de .trunk/configs/ruff.toml quand trunk a été retiré : même niveau de lint.
+select = ["B", "D3", "E", "F"]
+ignore = ["E501"] # la longueur des lignes relève du formateur

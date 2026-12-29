@@ -1,0 +1,253 @@
+# Images to publish are listed in .github/images.json.
+name: release
+
+on:
+  push:
+    branches: [main]
+  # Re-signe des images déjà publiées (copies d'un autre espace de noms, par exemple),
+  # sans rien construire : la signature garde l'identité de ce workflow sur main.
+  workflow_dispatch:
+    inputs:
+      digests:
+        description: "Digests de ghcr.io/<owner>/<repo> à re-signer (sha256:…), séparés par des espaces"
+        required: true
+
+permissions:
+  contents: read
+
+# Un groupe ne garde qu'un run en attente : la re-signature a le sien, pour ne jamais annuler une release en attente.
+concurrency: ${{ github.event_name == 'workflow_dispatch' && 'resign' || 'release' }}
+
+jobs:
+  release-please:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      version: ${{ steps.release.outputs.version }}
+      major: ${{ steps.release.outputs.major }}
+      minor: ${{ steps.release.outputs.minor }}
+      sha: ${{ steps.release.outputs.sha }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.CI_APP_CLIENT_ID }}
+          private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
+          permission-workflows: write # la branche de release suit main, dont les workflows changent
+      - id: release
+        uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a # v5.0.2
+        with:
+          token: ${{ steps.app.outputs.token }}
+      - name: Récupérer la branche de la PR de release
+        if: steps.release.outputs.pr
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ fromJSON(steps.release.outputs.pr || '{}').headBranchName }}
+          persist-credentials: false
+      - if: steps.release.outputs.pr
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false # the job reads a secret: no cache (ADR-0030)
+      - name: Resynchroniser uv.lock sur la version montée
+        if: steps.release.outputs.pr
+        env:
+          TOKEN: ${{ steps.app.outputs.token }}
+          BRANCH: ${{ fromJSON(steps.release.outputs.pr || '{}').headBranchName }}
+        run: |
+          uv lock
+          git diff --quiet uv.lock && exit 0
+          git config user.name "oci-ci-ttc[bot]"
+          git config user.email "343409626+oci-ci-ttc[bot]@users.noreply.github.com"
+          git commit -am "chore(deps): resynchroniser uv.lock sur la version montée"
+          git push "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:${BRANCH}"
+
+  images:
+    if: github.event_name == 'push'
+    needs: release-please
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      list: ${{ steps.read.outputs.list }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.release-please.outputs.release_created == 'true' && needs.release-please.outputs.sha || github.sha }}
+          persist-credentials: false
+      - id: read
+        run: echo "list=$(jq -c . .github/images.json)" >> "$GITHUB_OUTPUT"
+
+  publish:
+    if: github.event_name == 'push'
+    needs: [release-please, images]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write # joindre les SBOM à la release (étape « Joindre les SBOM »)
+      packages: write
+      id-token: write # signature cosign keyless, attestation de provenance
+      attestations: write # attestation de provenance (étapes « Attester »)
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.images.outputs.list) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.release-please.outputs.release_created == 'true' && needs.release-please.outputs.sha || github.sha }}
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Nom de l'image (GHCR exige des minuscules)
+        id: name
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ steps.name.outputs.image }}
+          flavor: |
+            latest=false
+            suffix=${{ matrix.image.suffix }},onlatest=true
+          tags: |
+            type=raw,value=main,enable=${{ needs.release-please.outputs.release_created != 'true' }}
+            type=raw,value=${{ needs.release-please.outputs.version }},enable=${{ needs.release-please.outputs.release_created == 'true' }}
+            type=raw,value=${{ needs.release-please.outputs.major }}.${{ needs.release-please.outputs.minor }},enable=${{ needs.release-please.outputs.release_created == 'true' }}
+            type=raw,value=latest,enable=${{ needs.release-please.outputs.release_created == 'true' }}
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: ${{ matrix.image.build_args }}
+          provenance: mode=max
+          sbom: false # CycloneDX SBOMs are made by syft below (ADR-0019); BuildKit only writes SPDX
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Signer l'image (keyless)
+        env:
+          IMAGE: ${{ steps.name.outputs.image }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: cosign sign --yes "$IMAGE@$DIGEST"
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          version: 2026.12.6
+          install: false # le smoke test n'a besoin d'aucun outil : rien d'installé dans un job qui publie
+          cache: false
+      - name: Smoke test de l'image publiée
+        env:
+          IMAGE: ${{ steps.name.outputs.image }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+          MISE_TASK_RUN_AUTO_INSTALL: "false"
+        run: CI_IMAGE="$IMAGE@$DIGEST" mise run smoke
+      # Release only: one CycloneDX SBOM per platform (ADR-0019), attested on that platform's image with cosign.
+      - id: syft
+        if: needs.release-please.outputs.release_created == 'true'
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          syft-version: v1.57.2
+      - name: Make and attest a CycloneDX SBOM per platform
+        if: needs.release-please.outputs.release_created == 'true'
+        env:
+          IMAGE: ${{ steps.name.outputs.image }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+          VERSION: ${{ needs.release-please.outputs.version }}
+          SUFFIX: ${{ matrix.image.suffix }}
+          SYFT: ${{ steps.syft.outputs.cmd }}
+          # Go binaries carry no license text: syft reads each module's license from the Go proxy (SNCFdevelopers/knock#343).
+          SYFT_GOLANG_SEARCH_REMOTE_LICENSES: "true"
+        run: |
+          set -euo pipefail
+          mkdir -p sbom
+          manifests=$(docker buildx imagetools inspect --raw "$IMAGE@$DIGEST" \
+            | jq -r '.manifests[] | select(.platform.os != "unknown") | "\(.platform.os)/\(.platform.architecture) \(.digest)"')
+          [ -n "$manifests" ] || { echo "::error::no platform in $IMAGE@$DIGEST"; exit 1; }
+          while read -r platform digest; do
+            out="sbom/${GITHUB_REPOSITORY#*/}${SUFFIX}-${VERSION}-${platform/\//-}.cdx.json"
+            "$SYFT" "registry:$IMAGE@$digest" -o "cyclonedx-json=$out"
+            jq -e '.bomFormat == "CycloneDX"' "$out" > /dev/null || { echo "::error::no SBOM for $platform"; exit 1; }
+            cosign attest --yes --type cyclonedx --predicate "$out" "$IMAGE@$digest"
+          done <<< "$manifests"
+      - name: List the components without a license
+        if: needs.release-please.outputs.release_created == 'true'
+        run: |
+          set -euo pipefail
+          for f in sbom/*.cdx.json; do
+            {
+              echo "### Components without a license: \`$(basename "$f")\`"
+              echo
+              jq -r '.components[]
+                | select(.type != "file" and ((.licenses // []) | length) == 0)
+                | "- `\(.name)` \(.version // "")"' "$f"
+              echo
+            } >> "$GITHUB_STEP_SUMMARY"
+          done
+      # La provenance signée (SLSA Build 2) n'est offerte qu'aux dépôts publics sur le plan de l'organisation.
+      - name: Attester la provenance de l'image
+        if: needs.release-please.outputs.release_created == 'true' && github.event.repository.visibility == 'public'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.name.outputs.image }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+      - name: Attester la provenance des SBOM
+        if: needs.release-please.outputs.release_created == 'true' && github.event.repository.visibility == 'public'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: sbom/*.cdx.json
+      # Sans --clobber : un SBOM joint à une release publiée ne se remplace jamais.
+      - name: Joindre les SBOM à la release
+        if: needs.release-please.outputs.release_created == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release-please.outputs.tag_name }}
+        run: gh release upload "$TAG" sbom/*.cdx.json --repo "$GITHUB_REPOSITORY"
+
+  resign:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      id-token: write # signature cosign keyless
+    steps:
+      - name: Refuser une autre branche que main
+        # L'identité de signature porte la ref : depuis une autre branche, elle ne serait plus celle de release.
+        run: |
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::re-signature refusée depuis $GITHUB_REF : seule refs/heads/main porte l'identité de release"
+            exit 1
+          fi
+      - name: Vérifier les digests
+        env:
+          DIGESTS: ${{ inputs.digests }}
+        run: |
+          for d in $DIGESTS; do
+            [[ "$d" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::digest invalide : $d"; exit 1; }
+          done
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Re-signer (keyless)
+        env:
+          DIGESTS: ${{ inputs.digests }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          for d in $DIGESTS; do
+            cosign sign --yes "$image@$d"
+          done

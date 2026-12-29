@@ -1,9 +1,10 @@
 """Playbook loading utilities.
 
-Supports loading playbook definitions from:
-- Local YAML or JSON files
-- Local bundle directories (containing playbook.yaml)
-- Remote HTTP/HTTPS URLs
+Loads playbook definitions from local YAML or JSON files and local bundle
+directories (containing playbook.yaml). A playbook published to a registry
+(``oci://``) is pulled and its signature verified by a driven adapter, which
+hands its bundle to this loader as a local directory. No other URL is read:
+an ``https://`` URL brings neither integrity nor a publisher identity.
 
 Every playbook must declare ``apiVersion`` and ``kind: Playbook`` at the top level.
 The loader dispatches to the matching JSON Schema via the schema registry
@@ -12,7 +13,6 @@ and validates the playbook before returning.
 
 from __future__ import annotations
 
-import importlib.resources
 import json
 from pathlib import Path
 from typing import Any
@@ -21,6 +21,7 @@ import jsonschema
 import yaml
 from referencing import Registry, Resource
 
+from regis.core.domain.errors import PlaybookError
 from regis.core.domain.playbook import schema_registry
 
 
@@ -29,7 +30,7 @@ class PlaybookVersionError(ValueError):
 
 
 def load_playbook(path: str | Path) -> dict[str, Any]:
-    """Load and validate a playbook from a file, bundle dir, or URL."""
+    """Load and validate a playbook from a local file or bundle directory."""
     raw = _read_raw(path)
     api_version = _extract_api_version(raw, path)
     schema = _get_schema_or_raise(api_version, path)
@@ -63,24 +64,18 @@ def normalize_playbook(raw: dict[str, Any]) -> dict[str, Any]:
 
 
 def _read_raw(path: str | Path) -> dict[str, Any]:
-    if isinstance(path, str) and (
-        path.startswith("http://") or path.startswith("https://")
-    ):
-        import requests
-
-        try:
-            response = requests.get(path, timeout=30)
-            response.raise_for_status()
-            text = response.text
-            if path.lower().endswith(".json"):
-                return json.loads(text)
-            return yaml.safe_load(text)
-        except Exception as exc:
-            raise ValueError(f"Failed to download playbook from {path}: {exc}") from exc
-
+    if isinstance(path, str) and "://" in path:
+        raise PlaybookError(
+            f"cannot load playbook '{path}': load it from a local path, or publish "
+            f"it with `regis playbook push` and pass its oci:// reference."
+        )
     path = Path(path)
     if path.is_dir():
+        # A bundle holds playbook.yaml, or playbook.json when it has no YAML.
+        json_path = path / "playbook.json"
         path = path / "playbook.yaml"
+        if not path.exists() and json_path.exists():
+            path = json_path
     text = path.read_text(encoding="utf-8")
     if path.suffix in (".yaml", ".yml"):
         return yaml.safe_load(text)
@@ -137,22 +132,8 @@ def _build_validator_registry(schema: dict[str, Any]) -> Registry:
     """
     schema_id = schema.get("$id", "")
     if schema_id not in _registry_cache:
-        pkg_root = importlib.resources.files("regis.schemas.playbook")
-        jsonlogic_schema = json.loads(
-            pkg_root.joinpath("jsonlogic.schema.json").read_text(encoding="utf-8")
-        )
         _registry_cache[schema_id] = Registry().with_resources(
-            [
-                (schema_id, Resource.from_contents(schema)),
-                (
-                    jsonlogic_schema.get("$id", ""),
-                    Resource.from_contents(jsonlogic_schema),
-                ),
-                # v1 schema references jsonlogic.schema.json as "../jsonlogic.schema.json".
-                # Provide both forms so the ref resolves regardless of base URI used by the validator.
-                ("../jsonlogic.schema.json", Resource.from_contents(jsonlogic_schema)),
-                ("jsonlogic.schema.json", Resource.from_contents(jsonlogic_schema)),
-            ]
+            [(schema_id, Resource.from_contents(schema))]
         )
     return _registry_cache[schema_id]
 
@@ -167,6 +148,8 @@ def _validate(
     validator = jsonschema.Draft202012Validator(schema, registry=registry)
     try:
         validator.validate(raw)
+        _check_unique_tier_ids(raw)
+        _check_conditions(raw)
     except jsonschema.ValidationError as exc:
         exc.message = (
             f"playbook '{path}' failed validation against apiVersion={api_version}: "
@@ -175,11 +158,29 @@ def _validate(
         raise
 
 
+def _check_unique_tier_ids(raw: dict[str, Any]) -> None:
+    """JSON Schema cannot say "unique by key": two tiers sharing an `id` are refused here."""
+    seen: set[str] = set()
+    for tier in (raw.get("spec") or {}).get("tiers") or []:
+        tier_id = tier.get("id")
+        if tier_id in seen:
+            raise jsonschema.ValidationError(f"duplicate tier id '{tier_id}'")
+        if tier_id:
+            seen.add(tier_id)
+
+
+def _check_conditions(raw: dict[str, Any]) -> None:
+    """Compile every CEL condition and check the analyzer fields it reads."""
+    from regis.core.domain.rules.check import playbook_errors
+
+    errors = playbook_errors(raw.get("spec") or {})
+    if errors:
+        raise jsonschema.ValidationError("invalid condition: " + "; ".join(errors))
+
+
 def is_bundle(path: str | Path) -> bool:
     """Return True if *path* is a local directory (i.e. a playbook bundle)."""
-    if isinstance(path, str) and (
-        path.startswith("http://") or path.startswith("https://")
-    ):
+    if isinstance(path, str) and "://" in path:
         return False
     return Path(path).is_dir()
 

@@ -1,5 +1,165 @@
 # Changelog
 
+## [0.46.0](https://github.com/SNCFdevelopers/regis/compare/v0.45.0...v0.46.0) (2026-12-19)
+
+
+### ⚠ BREAKING CHANGES
+
+* **cve:** filter vulnerabilities with a CEL predicate ([#1015](https://github.com/SNCFdevelopers/regis/issues/1015))
+* **playbook:** load signed playbooks from OCI artifacts ([#1012](https://github.com/SNCFdevelopers/regis/issues/1012))
+* **playbook:** describe each criterion's options in the playbook schema ([#1008](https://github.com/SNCFdevelopers/regis/issues/1008))
+* **cli:** validate the reports and playbooks regis reads back ([#1007](https://github.com/SNCFdevelopers/regis/issues/1007))
+* **analyzer:** publish the declarations predicate schema and validate against it ([#1006](https://github.com/SNCFdevelopers/regis/issues/1006))
+* **playbook:** write conditions in CEL ([#1005](https://github.com/SNCFdevelopers/regis/issues/1005))
+* **cli:** run only the analyzers the playbook reads ([#978](https://github.com/SNCFdevelopers/regis/issues/978))
+
+### Features
+
+* **analyzer:** guess the end-of-life product from the upstream of a mirror ([#1009](https://github.com/SNCFdevelopers/regis/issues/1009)) ([4e0be0b](https://github.com/SNCFdevelopers/regis/commit/4e0be0bfe82d0cf5adca41b9455927238d8a1de0))
+* **analyzer:** judge the upstream project of a mirrored image ([#997](https://github.com/SNCFdevelopers/regis/issues/997)) ([ca9a32c](https://github.com/SNCFdevelopers/regis/commit/ca9a32c2bb43750694aea1a08467c8fd3e4e3e86))
+* **analyzer:** let operators declare analyzer inputs through --meta or a signed attestation ([#973](https://github.com/SNCFdevelopers/regis/issues/973)) ([2019a93](https://github.com/SNCFdevelopers/regis/commit/2019a93b1c41b8731b3dd0a8fc7e947240141a79))
+* **analyzer:** publish the declarations predicate schema and validate against it ([#1006](https://github.com/SNCFdevelopers/regis/issues/1006)) ([534deb6](https://github.com/SNCFdevelopers/regis/commit/534deb65a7a6fc7268c5beae542b95282b91d4b2))
+* **analyzer:** read the upstream from knock's SLSA provenance and dependency/v1 ([#1017](https://github.com/SNCFdevelopers/regis/issues/1017)) ([2ae95a3](https://github.com/SNCFdevelopers/regis/commit/2ae95a377ad40b395b8a21e54397ab3e4214419f))
+* **analyzer:** read the upstream through a pull-through cache ([#1011](https://github.com/SNCFdevelopers/regis/issues/1011)) ([3c78d0e](https://github.com/SNCFdevelopers/regis/commit/3c78d0e5d9903a692f21d033eea219d93586e905))
+* **analyzer:** trust provenance signatures made with a public key ([#994](https://github.com/SNCFdevelopers/regis/issues/994)) ([ac1ff0e](https://github.com/SNCFdevelopers/regis/commit/ac1ff0ef30f5d163d61eec53d56f5eadabd236c3))
+* **cli:** run only the analyzers the playbook reads ([#978](https://github.com/SNCFdevelopers/regis/issues/978)) ([818f92a](https://github.com/SNCFdevelopers/regis/commit/818f92ae0edcd3d6f2f8af5c991816053536decb))
+* **cve:** filter vulnerabilities with a CEL predicate ([#1015](https://github.com/SNCFdevelopers/regis/issues/1015)) ([8d002eb](https://github.com/SNCFdevelopers/regis/commit/8d002eba9660eac20bf0e1e3982f0daa719b957f))
+* **cve:** set findings aside on OpenVEX statements ([#1016](https://github.com/SNCFdevelopers/regis/issues/1016)) ([6ce9aa6](https://github.com/SNCFdevelopers/regis/commit/6ce9aa662f5ee55878f258f46b04a7c64eaaa208))
+* **playbook:** describe each criterion's options in the playbook schema ([#1008](https://github.com/SNCFdevelopers/regis/issues/1008)) ([c25fe87](https://github.com/SNCFdevelopers/regis/commit/c25fe8735ff0f409e54633f1c2777b38f3e5c8b9))
+* **playbook:** load signed playbooks from OCI artifacts ([#1012](https://github.com/SNCFdevelopers/regis/issues/1012)) ([b41649b](https://github.com/SNCFdevelopers/regis/commit/b41649bd714417c3a32f447068aa32f1a7d40a82))
+* **playbook:** write conditions in CEL ([#1005](https://github.com/SNCFdevelopers/regis/issues/1005)) ([eb70a55](https://github.com/SNCFdevelopers/regis/commit/eb70a55eadf10d8873702684a9c815969bee83d5))
+* **report:** digest analyzer inputs and warn about aged results on replay ([#1003](https://github.com/SNCFdevelopers/regis/issues/1003)) ([beebfbd](https://github.com/SNCFdevelopers/regis/commit/beebfbd1fe8956eabc6187d0e1d9d7426c7e623f))
+* **report:** record what produced each analyzer result ([#982](https://github.com/SNCFdevelopers/regis/issues/982)) ([c93d6df](https://github.com/SNCFdevelopers/regis/commit/c93d6dfb18e3c1fcdf9edc21f9a7fd75e5f171b1))
+* **report:** show fix state, KEV and EPSS in a vulnerability triage view ([#1010](https://github.com/SNCFdevelopers/regis/issues/1010)) ([02f8424](https://github.com/SNCFdevelopers/regis/commit/02f8424cb082415b127e436a400e78cbda2a52d4))
+
+
+### Bug Fixes
+
+* **cli:** validate the reports and playbooks regis reads back ([#1007](https://github.com/SNCFdevelopers/regis/issues/1007)) ([9272b6c](https://github.com/SNCFdevelopers/regis/commit/9272b6cc1b575dbc54a0f61bda01e2f18372710c))
+* **deps:** bump cryptography from 50.0.2 to 51.0.1 ([#984](https://github.com/SNCFdevelopers/regis/issues/984)) ([b95acc1](https://github.com/SNCFdevelopers/regis/commit/b95acc1225fdc2929ff0016976e93c81e7a1c6e9))
+* **deps:** bump curlimages/curl from 8.23.0 to 8.24.0 ([#983](https://github.com/SNCFdevelopers/regis/issues/983)) ([8e0954f](https://github.com/SNCFdevelopers/regis/commit/8e0954fb15bd1521cf87085b28401686bb09c271))
+* **deps:** ship the tool versions mise.lock pins, and let Renovate move them ([#971](https://github.com/SNCFdevelopers/regis/issues/971)) ([0b40dc5](https://github.com/SNCFdevelopers/regis/commit/0b40dc5b937ac6b94af816191b0b3a63c200b40b))
+* **endoflife:** an end-of-life date still ahead is not end-of-life ([#974](https://github.com/SNCFdevelopers/regis/issues/974)) ([06b4035](https://github.com/SNCFdevelopers/regis/commit/06b4035d840d3414d577eef7ea329a8003e32dd0))
+* **release:** look up Go module licenses in the release SBOM ([#1013](https://github.com/SNCFdevelopers/regis/issues/1013)) ([e7df9ff](https://github.com/SNCFdevelopers/regis/commit/e7df9ff310dae39ad21d4f0fa52e5cd507816dda))
+* **rules:** an incomplete rule never passes ([#981](https://github.com/SNCFdevelopers/regis/issues/981)) ([990746e](https://github.com/SNCFdevelopers/regis/commit/990746e6897d2da12ce0570c257cfa4971d608a1))
+
+## [0.45.0](https://github.com/SNCFdevelopers/regis/compare/v0.44.0...v0.45.0) (2026-12-16)
+
+
+### ⚠ BREAKING CHANGES
+
+* **report:** ne jamais exécuter les hooks Cookiecutter et refuser les gabarits distants par défaut ([#914](https://github.com/SNCFdevelopers/regis/issues/914))
+* **registry:** n'envoyer les identifiants qu'aux registres désignés, jamais via argv ([#912](https://github.com/SNCFdevelopers/regis/issues/912))
+
+### Features
+
+* **analyze:** make the scanners' timeout configurable ([#956](https://github.com/SNCFdevelopers/regis/issues/956)) ([d0a5f3c](https://github.com/SNCFdevelopers/regis/commit/d0a5f3cd7c772daf89528ed434356a1cd9a914af))
+* **analyzer:** read facts from external JSON documents ([#960](https://github.com/SNCFdevelopers/regis/issues/960)) ([79eac9e](https://github.com/SNCFdevelopers/regis/commit/79eac9e32d5848fd09756e854f4d7ed9e2a5e6c3))
+* **ci:** release carries per-platform SBOMs and provenance ([#908](https://github.com/SNCFdevelopers/regis/issues/908)) ([5736b9d](https://github.com/SNCFdevelopers/regis/commit/5736b9d787bfcd62b03ff0d44725496a2c181ea6))
+* **cve:** keep fix state, EPSS, KEV and risk, and let rules filter on them ([#958](https://github.com/SNCFdevelopers/regis/issues/958)) ([dee22eb](https://github.com/SNCFdevelopers/regis/commit/dee22eb92223746e71ca9a98e4fbc72b4356b712))
+
+
+### Bug Fixes
+
+* **analyzer:** accept an LTS date in the endoflife matched cycle ([#926](https://github.com/SNCFdevelopers/regis/issues/926)) ([632a5e4](https://github.com/SNCFdevelopers/regis/commit/632a5e40643efb2dabea08d353b5fbb57263b2e3))
+* **analyzer:** fail cve-count-by-package when the scan has no result ([#928](https://github.com/SNCFdevelopers/regis/issues/928)) ([118895d](https://github.com/SNCFdevelopers/regis/commit/118895d154b4c1033f75bebb1216e72a1ab7e74b))
+* **analyzer:** show dockle's exit code and output when its JSON cannot be read ([#927](https://github.com/SNCFdevelopers/regis/issues/927)) ([7c133a6](https://github.com/SNCFdevelopers/regis/commit/7c133a6a8a84cc177629dcc6938d89574828bbd3))
+* **build:** vérifier chaque outil téléchargé dans l'image contre le sha256 du manifeste ([#913](https://github.com/SNCFdevelopers/regis/issues/913)) ([49f6fa3](https://github.com/SNCFdevelopers/regis/commit/49f6fa3743bb3f704d1623924c6324356fbac0b2))
+* **ci:** stop the release job failing when release-please opens no pull request ([#954](https://github.com/SNCFdevelopers/regis/issues/954)) ([c37258b](https://github.com/SNCFdevelopers/regis/commit/c37258b6b5a0f0a0cadcda0ec86542f816e97d07))
+* **deps:** bump click from 8.4.1 to 8.5.1 ([#948](https://github.com/SNCFdevelopers/regis/issues/948)) ([3c09a18](https://github.com/SNCFdevelopers/regis/commit/3c09a180e2369228e276958a8cfa615f4c228615))
+* **deps:** bump curlimages/curl from 8.22.0 to 8.23.0 ([#939](https://github.com/SNCFdevelopers/regis/issues/939)) ([d06eb6c](https://github.com/SNCFdevelopers/regis/commit/d06eb6c80238d388ef5b3203de3600ebca05afa3))
+* **deps:** bump the python-patch group with 2 updates ([#943](https://github.com/SNCFdevelopers/regis/issues/943)) ([b236a87](https://github.com/SNCFdevelopers/regis/commit/b236a8709973b00a2f5d3782deae8458cc110d1b))
+* **registry:** n'envoyer les identifiants qu'aux registres désignés, jamais via argv ([#912](https://github.com/SNCFdevelopers/regis/issues/912)) ([d6ea56e](https://github.com/SNCFdevelopers/regis/commit/d6ea56e92fe620da72b4275d0945de3a63c318a5))
+* **report:** ne jamais exécuter les hooks Cookiecutter et refuser les gabarits distants par défaut ([#914](https://github.com/SNCFdevelopers/regis/issues/914)) ([f3dceca](https://github.com/SNCFdevelopers/regis/commit/f3dceca2c5cccad887f8aa13aece76ca86044ff8))
+
+## [0.44.0](https://github.com/SNCFdevelopers/regis/compare/v0.43.1...v0.44.0) (2026-11-09)
+
+
+### Features
+
+* **analyzer:** compter les failles par type de paquet et par correctif ([#901](https://github.com/SNCFdevelopers/regis/issues/901)) ([6e7f411](https://github.com/SNCFdevelopers/regis/commit/6e7f411c1f5f698093341a20c3adfda187644e6b))
+
+
+### Bug Fixes
+
+* **playbook:** refuser un playbook servi en clair et isoler le rendu de ses gabarits ([#895](https://github.com/SNCFdevelopers/regis/issues/895)) ([103c444](https://github.com/SNCFdevelopers/regis/commit/103c444455d66138ad903a92f5f2399e5dfa460c))
+
+## [0.43.1](https://github.com/SNCFdevelopers/regis/compare/v0.43.0...v0.43.1) (2026-11-08)
+
+
+### Bug Fixes
+
+* **analyzer:** no-root échoue sur une image sans utilisateur déclaré ([#898](https://github.com/SNCFdevelopers/regis/issues/898)) ([9475490](https://github.com/SNCFdevelopers/regis/commit/9475490e4c8c492e9a0f22ec1bf3ac2963d898b5))
+
+## [0.43.0](https://github.com/trivoallan/regis/compare/v0.42.0...v0.43.0) (2026-10-17)
+
+
+### Features
+
+* **analyzer:** exiger une signature vérifiée d'un signataire connu ([#890](https://github.com/trivoallan/regis/issues/890)) ([fd58e1a](https://github.com/trivoallan/regis/commit/fd58e1a1fbbba9d33a9127a9ca746da4da0da3c5))
+
+## [0.42.0](https://github.com/trivoallan/regis/compare/v0.41.0...v0.42.0) (2026-10-17)
+
+
+### Features
+
+* **playbook:** identifier un tier par un id stable, distinct de son libellé ([#888](https://github.com/trivoallan/regis/issues/888)) ([e0c23b9](https://github.com/trivoallan/regis/commit/e0c23b9033b8d19a34634d1cccd40160f00a3290))
+
+## [0.41.0](https://github.com/trivoallan/regis/compare/v0.40.0...v0.41.0) (2026-10-16)
+
+
+### Features
+
+* **report:** expliquer chaque refus dans le rapport HTML ([#882](https://github.com/trivoallan/regis/issues/882)) ([1585182](https://github.com/trivoallan/regis/commit/15851827c3f7569c3ce2a2b080f177c1178b7cdf))
+
+
+### Bug Fixes
+
+* **report:** remplir le tableau « Playbook results » du rapport Markdown ([#880](https://github.com/trivoallan/regis/issues/880)) ([37741e1](https://github.com/trivoallan/regis/commit/37741e17ef675d130b37c9d28c294cec336b21ad))
+
+## [0.40.0](https://github.com/trivoallan/regis/compare/v0.39.1...v0.40.0) (2026-10-16)
+
+
+### Features
+
+* adopter le socle commun et lire la documentation sur GitHub ([#875](https://github.com/trivoallan/regis/issues/875)) ([af8a76e](https://github.com/trivoallan/regis/commit/af8a76ec015296cf59534befc720d56fed05147e))
+* passer sous Apache-2.0 et ajouter les fichiers communautaires ([#873](https://github.com/trivoallan/regis/issues/873)) ([541f468](https://github.com/trivoallan/regis/commit/541f4688cf24aa62c987bb60a83d3901d99e9165))
+
+## [0.39.1](https://github.com/trivoallan/regis/compare/v0.39.0...v0.39.1) (2026-10-10)
+
+### Bug Fixes
+
+- **analyzer/freshness:** read the creation date of an image with no linux/amd64 variant ([#870](https://github.com/trivoallan/regis/issues/870)) ([4c147a7](https://github.com/trivoallan/regis/commit/4c147a7b94d010b7fb283dc6fa0f0fdd948bde80))
+- **deps:** raise urllib3 to 2.8.0 ([#871](https://github.com/trivoallan/regis/issues/871)) ([a780365](https://github.com/trivoallan/regis/commit/a78036585dfb1570795b2759deeb45c00d4c02a4))
+- **deps:** update js dependencies (non-major) ([#861](https://github.com/trivoallan/regis/issues/861)) ([ef7042d](https://github.com/trivoallan/regis/commit/ef7042db9b0ab42cec2a4e79cf48783312d13d69))
+
+## [0.39.0](https://github.com/trivoallan/regis/compare/v0.38.1...v0.39.0) (2026-09-20)
+
+### ⚠ BREAKING CHANGES
+
+- **playbook:** a playbook bundle shipping a `meta.schema.json` whose constraints were silently ignored now fails the run with exit code 3, and a schema that cannot be parsed aborts with exit code 1 instead of being skipped. Callers passing `--meta` with no schema source keep their current behaviour. Use `--meta-advisory` (or `REGIS_META_ADVISORY=1`) to cross the migration.
+
+### Features
+
+- **playbook:** enforce the metadata contract a playbook bundle declares ([#855](https://github.com/trivoallan/regis/issues/855)) ([78e199b](https://github.com/trivoallan/regis/commit/78e199b16434e0a5ad47b2df66ca63f722731a0a))
+
+## [0.38.1](https://github.com/trivoallan/regis/compare/v0.38.0...v0.38.1) (2026-09-19)
+
+### Bug Fixes
+
+- **analyzer/freshness:** pass reproducible builds on the age rule ([#853](https://github.com/trivoallan/regis/issues/853)) ([bbfa9b2](https://github.com/trivoallan/regis/commit/bbfa9b2e298ac108616c3b65e61fcddd21ebe676))
+- **deps:** update js dependencies (non-major) ([#821](https://github.com/trivoallan/regis/issues/821)) ([a8eb178](https://github.com/trivoallan/regis/commit/a8eb1787e444037e178e23eeec8bf8bddc4a006c))
+- **deps:** update js dependencies (non-major) ([#826](https://github.com/trivoallan/regis/issues/826)) ([c6101d4](https://github.com/trivoallan/regis/commit/c6101d426ce86da93cea8bea742764e5af657f3f))
+- **deps:** update js dependencies (non-major) ([#829](https://github.com/trivoallan/regis/issues/829)) ([9e2fbfa](https://github.com/trivoallan/regis/commit/9e2fbfa0c1ef798502b5ddd2f2f2573ed0224846))
+- **deps:** update js dependencies (non-major) ([#832](https://github.com/trivoallan/regis/issues/832)) ([0db77f8](https://github.com/trivoallan/regis/commit/0db77f85d33fb602df2a177e7e7566388ce1de44))
+- **deps:** update js dependencies (non-major) ([#843](https://github.com/trivoallan/regis/issues/843)) ([944f5bb](https://github.com/trivoallan/regis/commit/944f5bb160cf0840a696d1d8960d87c461aeffac))
+- **deps:** update js dependencies (non-major) ([#845](https://github.com/trivoallan/regis/issues/845)) ([3ec877b](https://github.com/trivoallan/regis/commit/3ec877b519fd8119c7ee068e17acd65fcff7c7ea))
+
+### Performance Improvements
+
+- **registry:** per-run caching ImageInspector (issue [#806](https://github.com/trivoallan/regis/issues/806) part 1) ([#815](https://github.com/trivoallan/regis/issues/815)) ([1e42776](https://github.com/trivoallan/regis/commit/1e42776c1af91f01f10c99d9dfda7a8f950bbd21))
+- **tools:** share one image pull across syft and grype via a local OCI layout ([#818](https://github.com/trivoallan/regis/issues/818)) ([715c535](https://github.com/trivoallan/regis/commit/715c53511e411c1e85f95f418a1663d788d82ce6))
+
 ## [0.38.0](https://github.com/trivoallan/regis/compare/v0.37.0...v0.38.0) (2026-06-25)
 
 ### Features

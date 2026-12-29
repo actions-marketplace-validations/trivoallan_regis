@@ -4,6 +4,7 @@ import warnings
 
 import pytest
 
+from regis.core.domain.rules.breach import breached_slugs
 from regis.core.domain.rules.evaluator import (
     _interpolate_string,
     evaluate_rules,
@@ -27,7 +28,7 @@ def test_resolve_rules_instantiates_template():
             "slug": "age",
             "description": "Age check",
             "params": {"max_days": 30},
-            "condition": {"<": [{"var": "results.freshness.age_days"}, 30]},
+            "condition": "results.freshness.age_days < 30",
             "messages": {"pass": "fresh", "fail": "stale"},
         }
     ]
@@ -57,7 +58,7 @@ def test_resolve_rules_stamps_criterion_name():
             "slug": "cve-count",
             "description": "CVE count",
             "params": {},
-            "condition": {"==": [1, 1]},
+            "condition": "1 == 1",
             "messages": {"pass": "ok", "fail": "no"},
         }
     ]
@@ -96,7 +97,7 @@ def test_evaluate_rules_result_carries_criterion():
 
 def test_resolve_rules_drops_unreferenced_templates():
     templates = [
-        {"provider": "oci", "slug": "max-size", "condition": {"==": [1, 1]}},
+        {"provider": "oci", "slug": "max-size", "condition": "1 == 1"},
     ]
     # Nothing declared -> nothing resolved.
     assert resolve_rules(templates, []) == []
@@ -111,7 +112,7 @@ def test_evaluate_rules():
         "rules": [
             {
                 "slug": "freshness.age",
-                "condition": {"<": [{"var": "results.freshness.age_days"}, 30]},
+                "condition": "results.freshness.age_days < 30",
                 "messages": {"pass": "Age is ${results.freshness.age_days}"},
             }
         ]
@@ -131,13 +132,13 @@ def test_evaluate_rules():
         "rules": [
             {
                 "slug": "missing-data-rule",
-                "condition": {"==": [{"var": "results.nonexistent.val"}, 1]},
+                "condition": "results.nonexistent.val == 1",
                 "messages": {"fail": "Should be incomplete"},
             },
             {
                 "slug": "disabled-rule",
                 "enable": False,
-                "condition": {"==": [1, 1]},
+                "condition": "1 == 1",
                 "messages": {"pass": "Should not run"},
             },
         ]
@@ -153,7 +154,7 @@ def test_evaluate_rules():
 def test_evaluate_rule_params():
     report = {
         "request": {"registry": "docker.io", "analyzers": ["freshness"]},
-        "results": {"freshness": {"age_days": 15}},
+        "results": {"freshness": {"age_days": 15, "reproducible_build": False}},
     }
 
     # 1. Declare the age criterion; template default max_days is 30. Age is 15 -> Pass.
@@ -300,26 +301,28 @@ def test_only_declared_rules_evaluated():
     assert [r["slug"] for r in res["rules"]] == ["age"]
 
 
-def test_helper_operators_registered():
-    """The new helper operators evaluate through json_logic."""
-    from json_logic import jsonLogic
+@pytest.mark.parametrize(
+    ("condition", "value", "expected"),
+    [
+        ("is_true(v)", "yes", True),
+        ("is_true(v)", "nope", False),
+        ("is_false(v)", "off", True),
+        ("is_url(v)", "https://x.io", True),
+        ("is_url(v)", "x.io", False),
+        ("is_empty(v)", "", True),
+        ("is_set(v)", "x", True),
+        ('v.matches("^job-[0-9]+$")', "job-7", True),
+    ],
+)
+def test_helper_functions_registered(condition, value, expected):
+    """The string predicates for --meta values are CEL functions."""
+    from regis.core.domain.rules import cel
 
-    import regis.core.domain.rules.evaluator  # noqa: F401  (registers operators on import)
-
-    assert jsonLogic({"is_true": [{"var": "v"}]}, {"v": "yes"}) is True
-    assert jsonLogic({"is_true": [{"var": "v"}]}, {"v": "nope"}) is False
-    assert jsonLogic({"is_false": [{"var": "v"}]}, {"v": "off"}) is True
-    assert jsonLogic({"is_url": [{"var": "v"}]}, {"v": "https://x.io"}) is True
-    assert jsonLogic({"is_url": [{"var": "v"}]}, {"v": "x.io"}) is False
-    assert jsonLogic({"is_empty": [{"var": "v"}]}, {"v": ""}) is True
-    assert jsonLogic({"is_set": [{"var": "v"}]}, {"v": "x"}) is True
-    assert (
-        jsonLogic({"matches": [{"var": "v"}, "^job-[0-9]+$"]}, {"v": "job-7"}) is True
-    )
+    assert cel.evaluate(condition, {"v": value}).passed is expected
 
 
-def test_missing_metadata_does_not_mark_incomplete():
-    """A rule referencing an absent metadata.* key resolves to a clean fail/pass."""
+def test_absent_metadata_is_tested_with_has():
+    """An absent metadata.* key is tested with has(): a clean fail, not incomplete."""
     report = {
         "request": {"registry": "docker.io", "analyzers": ["metadata"]},
         "results": {},
@@ -329,7 +332,7 @@ def test_missing_metadata_does_not_mark_incomplete():
         "rules": [
             {
                 "slug": "gate-must-be-set",
-                "condition": {"is_set": [{"var": "metadata.gate.enabled"}]},
+                "condition": "has(metadata.gate) && has(metadata.gate.enabled) && is_set(metadata.gate.enabled)",
                 "messages": {"pass": "set", "fail": "not set"},
             }
         ]
@@ -350,7 +353,7 @@ def test_present_metadata_evaluates_normally():
         "rules": [
             {
                 "slug": "job-url-valid",
-                "condition": {"is_url": [{"var": "metadata.ci.job.url"}]},
+                "condition": "is_url(metadata.ci.job.url)",
                 "messages": {"pass": "ok", "fail": "bad"},
             }
         ]
@@ -370,7 +373,7 @@ def test_missing_results_still_incomplete():
         "rules": [
             {
                 "slug": "needs-cve",
-                "condition": {"==": [{"var": "results.cve.critical_count"}, 0]},
+                "condition": "results.cve.critical_count == 0",
                 "messages": {"pass": "ok", "fail": "bad"},
             }
         ]
@@ -418,50 +421,6 @@ def test_interpolate_missing_nested_key_returns_missing():
 
 
 # ---------------------------------------------------------------------------
-# Custom JSON Logic operators — non-list / non-dict inputs return False / []
-# ---------------------------------------------------------------------------
-
-
-def test_custom_operators_with_non_list_inputs():
-    """intersects, contains_all, subset, env_contains return False for non-list inputs."""
-    from json_logic import jsonLogic
-
-    import regis.core.domain.rules.evaluator  # noqa: F401 — ensures operators are registered
-
-    # intersects: non-list inputs
-    assert jsonLogic({"intersects": ["not-a-list", ["a"]]}, {}) is False
-    assert jsonLogic({"intersects": [["a"], "not-a-list"]}, {}) is False
-
-    # contains_all: non-list inputs
-    assert jsonLogic({"contains_all": ["x", ["a"]]}, {}) is False
-
-    # subset: non-list inputs
-    assert jsonLogic({"subset": ["x", ["a"]]}, {}) is False
-
-    # env_contains: non-list inputs
-    assert jsonLogic({"env_contains": ["not-list", ["sub"]]}, {}) is False
-
-
-def test_keys_operator_with_non_dict_returns_empty():
-    """keys() returns [] for non-dict input."""
-    from json_logic import jsonLogic
-
-    import regis.core.domain.rules.evaluator  # noqa: F401
-
-    assert jsonLogic({"keys": [{"var": "v"}]}, {"v": "not-a-dict"}) == []
-    assert jsonLogic({"keys": [{"var": "v"}]}, {"v": ["a", "b"]}) == []
-
-
-def test_get_operator_with_non_dict_returns_none():
-    """get() returns None for non-dict data."""
-    from json_logic import jsonLogic
-
-    import regis.core.domain.rules.evaluator  # noqa: F401
-
-    assert jsonLogic({"get": [{"var": "v"}, "key"]}, {"v": "not-a-dict"}) is None
-
-
-# ---------------------------------------------------------------------------
 # resolve_rules — merge when same (provider, slug) appears twice
 # ---------------------------------------------------------------------------
 
@@ -473,7 +432,7 @@ def test_resolve_rules_merges_duplicate_slug():
         {
             "provider": "custom",
             "slug": "my-rule",
-            "condition": {"==": [1, 1]},
+            "condition": "1 == 1",
             "messages": {"pass": "v1-pass", "fail": "v1-fail"},
             "params": {"threshold": 10},
         },
@@ -506,7 +465,7 @@ def test_resolve_rules_autogenerate_slug_with_level():
         {
             "provider": "cve",
             "slug": "cve-count",
-            "condition": {"==": [1, 1]},
+            "condition": "1 == 1",
             "messages": {"pass": "ok", "fail": "err"},
         }
     ]
@@ -529,7 +488,7 @@ def test_resolve_rules_autogenerate_slug_without_level():
         {
             "provider": "cve",
             "slug": "cve-count",
-            "condition": {"==": [1, 1]},
+            "condition": "1 == 1",
             "messages": {"pass": "ok", "fail": "err"},
         }
     ]
@@ -558,7 +517,7 @@ def test_resolve_rules_template_not_found_with_slug_appends_raw():
             "provider": "nonexistent",
             "criterion": "ghost-template",
             "slug": "fallback-rule",
-            "condition": {"==": [1, 1]},
+            "condition": "1 == 1",
             "messages": {"pass": "ok", "fail": "err"},
         }
     ]
@@ -580,7 +539,7 @@ def test_resolve_rules_case_b_explicit_provider():
         {
             "provider": "myteam",
             "slug": "custom-check",
-            "condition": {"==": [1, 1]},
+            "condition": "1 == 1",
             "messages": {"pass": "ok", "fail": "err"},
         }
     ]
@@ -593,7 +552,7 @@ def test_resolve_rules_case_b_explicit_provider():
 def test_resolve_rules_case_b_no_rule_id_skipped():
     """A declared rule with no criterion, rule, or slug is silently skipped."""
     templates = []
-    declared = [{"condition": {"==": [1, 1]}}]
+    declared = [{"condition": "1 == 1"}]
     resolved = resolve_rules(templates, declared)
     assert resolved == []
 
@@ -609,7 +568,7 @@ def test_resolve_rules_fallback_prefixed_provider():
         {
             "provider": "regis.core.domain.analyzers.myprov",
             "slug": "some-check",
-            "condition": {"==": [1, 1]},
+            "condition": "1 == 1",
             "messages": {"pass": "ok", "fail": "err"},
         }
     ]
@@ -650,18 +609,27 @@ def test_resolve_rules_last_resort_loads_from_analyzer():
 
 
 # ---------------------------------------------------------------------------
-# evaluate_rules — exception in jsonLogic marks rule as failed
+# evaluate_rules — a condition that cannot be computed is an error
 # ---------------------------------------------------------------------------
 
 
-def test_evaluate_rules_condition_exception_marks_failed():
-    """A rule whose condition raises an exception is marked failed, not crashed."""
+@pytest.mark.parametrize(
+    "condition",
+    [
+        pytest.param('1 + "a" == 2', id="type-error"),
+        pytest.param("1 +", id="syntax-error"),
+        pytest.param("1 + 1", id="not-a-bool"),
+    ],
+)
+def test_evaluate_rules_condition_error(condition):
+    """A rule whose condition cannot be computed is in error, not passed or failed."""
     report = {"request": {"registry": "docker.io", "analyzers": []}, "results": {}}
     rules_def = {
         "rules": [
             {
                 "slug": "bad-op",
-                "condition": {"__nonexistent_op__": [1, 2]},
+                "condition": condition,
+                "level": "info",
                 "messages": {"pass": "ok", "fail": "err"},
             }
         ]
@@ -669,7 +637,11 @@ def test_evaluate_rules_condition_exception_marks_failed():
     res = evaluate_rules(report, rules_def)
     bad = next(r for r in res["rules"] if r["slug"] == "bad-op")
     assert bad["passed"] is False
-    assert bad["status"] == "failed"
+    assert bad["status"] == "error"
+    assert bad["message"].startswith("Condition error: ")
+    assert bad["error"]
+    # A playbook error breaches whatever the requested level.
+    assert breached_slugs(res["rules"], "critical") == ["bad-op"]
 
 
 def test_evaluate_rules_returns_ruleset_hash():
@@ -681,9 +653,114 @@ def test_evaluate_rules_returns_ruleset_hash():
         "rules": [
             {
                 "slug": "freshness.age",
-                "condition": {"<": [{"var": "results.freshness.age_days"}, 30]},
+                "condition": "results.freshness.age_days < 30",
             }
         ]
     }
     res = evaluate_rules(report, rules_def)
     assert res["ruleset_hash"].startswith("sha256:")
+
+
+def _every_shipped_criterion() -> list[dict]:
+    """Every criterion regis ships, declared and enabled, one rule each."""
+    return [
+        {
+            "provider": t["provider"],
+            "criterion": t["slug"],
+            "slug": f"{t['provider']}-{t['slug']}",
+            "enable": True,
+            # A CEL expression param has no default (cve-matching's `where`).
+            "options": dict.fromkeys(t.get("expression_params") or [], "true"),
+        }
+        for t in get_criterion_templates(_analyzer_names())
+    ]
+
+
+def _analyzer_names() -> list[str]:
+    from regis.core.domain.analyzers.discovery import discover_analyzers
+
+    analyzers = discover_analyzers()
+    return sorted(analyzers if isinstance(analyzers, dict) else analyzers)
+
+
+@pytest.mark.parametrize(
+    "results",
+    [
+        pytest.param({}, id="no-result"),
+        pytest.param(
+            {
+                name: {"analyzer": name, "error": {"type": "timeout", "message": "x"}}
+                for name in _analyzer_names()
+            },
+            id="error-stub",
+        ),
+    ],
+)
+def test_no_shipped_criterion_passes_without_its_data(results):
+    """#980: a rule that read missing data is never passed.
+
+    Negated conditions (license-blocklist, env-blacklist, platforms-blacklist)
+    are true on an absent value; the evaluator must not let them through, or
+    ``--fail`` exits 0 when an analyzer failed or did not run.
+    """
+    declared = _every_shipped_criterion()
+    report = {"request": {"analyzers": _analyzer_names()}, "results": results}
+
+    out = evaluate_rules(report, {"rules": declared})
+
+    assert len(out["rules"]) == len(declared)
+    passed = [r["slug"] for r in out["rules"] if r["passed"]]
+    assert passed == []
+    assert all(r["status"] == "incomplete" for r in out["rules"])
+    assert all(r["message"].startswith("Not evaluated: ") for r in out["rules"])
+
+
+def test_negated_criteria_fail_when_their_analyzer_failed():
+    """The reproduction of #980: error stubs for sbom and oci."""
+    stub = {"error": {"type": "timeout", "message": "tool timed out"}}
+    report = {
+        "request": {
+            "registry": "docker.io",
+            "tag": "1.0",
+            "analyzers": ["sbom", "oci"],
+        },
+        "results": {
+            "sbom": {"analyzer": "sbom", **stub},
+            "oci": {"analyzer": "oci", **stub},
+        },
+    }
+    rules = {
+        "rules": [
+            {
+                "provider": "sbom",
+                "criterion": "license-blocklist",
+                "slug": "license-blocklist",
+                "options": {"blocklist": ["GPL-3.0-only"]},
+            },
+            {"provider": "oci", "criterion": "env-blacklist", "slug": "env-blacklist"},
+            {
+                "provider": "oci",
+                "criterion": "platforms-blacklist",
+                "slug": "platforms-blacklist",
+                "options": {"platforms": ["linux/386"]},
+            },
+        ]
+    }
+
+    out = evaluate_rules(report, rules)
+
+    by_slug = {r["slug"]: r for r in out["rules"]}
+    for slug in ("license-blocklist", "env-blacklist", "platforms-blacklist"):
+        assert by_slug[slug]["passed"] is False, slug
+        assert by_slug[slug]["status"] == "incomplete", slug
+    # Neither the pass nor the fail message: the rule was not checked.
+    assert (
+        by_slug["license-blocklist"]["message"]
+        == "Not evaluated: missing results.sbom.licenses."
+    )
+    assert out["rules"] and not any(r["passed"] for r in out["rules"])
+    # --fail critical now refuses the image.
+    assert set(breached_slugs(out["rules"], "critical")) == {
+        "license-blocklist",
+        "env-blacklist",
+    }

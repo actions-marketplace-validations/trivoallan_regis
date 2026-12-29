@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://trivoallan.github.io/regis/schemas/report/report.schema.json",
+  "$id": "https://raw.githubusercontent.com/SNCFdevelopers/regis/main/regis/schemas/report/report.schema.json",
   "title": "report",
   "description": "Final report envelope produced by regis, containing request metadata and analyzer results.",
   "type": "object",
@@ -18,6 +18,10 @@
     "tier": {
       "type": ["string", "null"],
       "description": "The earned tier (e.g. Gold, Silver, Bronze) based on playbook conditions."
+    },
+    "tier_id": {
+      "type": "string",
+      "description": "Stable identifier of the earned tier, when the playbook declares one. Absent otherwise."
     },
     "badges": {
       "type": "array",
@@ -119,6 +123,45 @@
       },
       "additionalProperties": false
     },
+    "producers": {
+      "type": "object",
+      "description": "What produced each analyzer result, keyed by analyzer name. Tells a reader whether a result can be reused later. Since schemaVersion 7.",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["depends_on"],
+        "additionalProperties": false,
+        "properties": {
+          "depends_on": {
+            "type": "string",
+            "enum": ["image", "database", "time", "call"],
+            "description": "What the result depends on: `image` (the image content alone, valid as long as the digest), `database` (the image and a database, see `database`), `time` (the date of the run or a remote state, never reusable) or `call` (what the caller passed)."
+          },
+          "tool": {
+            "type": "string",
+            "description": "External tool the analyzer runs (e.g. 'grype')."
+          },
+          "tool_version": {
+            "type": "string",
+            "description": "Version of the tool binary that ran. Absent when it could not be read."
+          },
+          "database": {
+            "type": "object",
+            "description": "The database the result was matched against.",
+            "additionalProperties": false,
+            "properties": {
+              "built_at": { "type": "string", "description": "When the database was built." },
+              "version": { "type": "string", "description": "Schema version of the database." },
+              "checksum": { "type": "string", "description": "Checksum of the database archive." }
+            }
+          },
+          "inputs_digest": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "description": "SHA-256 of the inputs the analyzer used, in canonical JSON (sorted keys, no spaces). Present only for an analyzer that reads inputs, such as `endoflife`. Two results for the same digest with different values had different inputs."
+          }
+        }
+      }
+    },
     "results": {
       "type": "object",
       "description": "Analyzer results keyed by analyzer name.",
@@ -169,8 +212,8 @@
           },
           "status": {
             "type": "string",
-            "enum": ["passed", "failed", "incomplete"],
-            "description": "Detailed execution status."
+            "enum": ["passed", "failed", "incomplete", "error"],
+            "description": "passed or failed: the condition was computed. incomplete: it read data that is missing. error: it could not be computed (a type error, a bad call), a playbook error that breaches at any --fail-level."
           },
           "message": {
             "type": "string",

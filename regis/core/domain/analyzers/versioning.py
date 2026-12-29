@@ -108,7 +108,7 @@ _SEMVER_VARIANT_RE = re.compile(r"^v?(\d+\.\d+\.\d+)-(.+)$")
 _NUMERIC_VARIANT_RE = re.compile(r"^v?\d+(?:\.\d+)*-(.+)$")
 
 # True pre-release keywords only: -alpha, -beta, -rc (with optional numeric suffix)
-_PRERELEASE_RE = re.compile(r"^(alpha|beta|rc)(\.?\d+)*$", re.IGNORECASE)
+_PRERELEASE_RE = re.compile(r"^(alpha|beta|rc)(?:\.?\d+(?:\.\d+)*)?$", re.IGNORECASE)
 
 
 def _extract_variants(tag: str) -> list[str]:
@@ -188,8 +188,11 @@ class VersioningAnalyzer(BaseAnalyzer):
         """Classify all tags and summarize versioning patterns."""
         repository = ctx.image.repository
         tag = ctx.image.tag
+        # A mirror lists the tags its importer chose: the project's tagging scheme
+        # is read upstream when the image is a known copy.
+        upstream = ctx.upstream()
         try:
-            tags = ctx.inspector.list_tags()
+            tags = ctx.upstream_inspector().list_tags()
         except Exception as e:
             msg = f"Failed to list tags: {e}"
             logger.error(msg)
@@ -319,6 +322,7 @@ class VersioningAnalyzer(BaseAnalyzer):
             ],
             "aliases": aliases,
             "release_lines": release_lines,
+            **upstream.fields(),
         }
 
         return report

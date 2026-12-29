@@ -1,0 +1,27 @@
+name: pr-title
+
+on:
+  # The title was checked on the pull request; the queue only needs the check to report.
+  merge_group:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  pr-title:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Titre de PR au format Conventional Commits
+        if: github.event_name == 'pull_request'
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          printf '%s\n' "$TITLE" | grep -Eq -e '^(feat|fix|perf|revert|docs|style|refactor|test|build|ci|chore)(\([a-z0-9-]+\))?!?: .+' -e '^Revert ".+"$' \
+            || { echo "::error::Titre hors Conventional Commits : $TITLE"; exit 1; }

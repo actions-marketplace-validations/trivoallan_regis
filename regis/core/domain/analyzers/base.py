@@ -6,6 +6,7 @@ import json
 import logging
 import warnings
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from importlib import resources
 from typing import Any
 
@@ -45,6 +46,67 @@ class BaseAnalyzer(ABC):
 
     #: Filename of the JSON Schema inside ``regis/reference/schemas/``.
     schema_file: str = ""
+
+    #: Filename, inside ``regis/schemas/``, of the JSON Schema of the inputs this
+    #: analyzer reads from ``--meta analyzers.<name>.<field>``. Empty: it reads none.
+    meta_schema_file: str = ""
+
+    @classmethod
+    def meta_schema(cls) -> dict[str, Any] | None:
+        """Return the metadata schema of this analyzer's inputs, or ``None``.
+
+        The fragment in :attr:`meta_schema_file` describes the object under
+        ``analyzers.<name>``; it is returned wrapped at that path, ready to join
+        the ``allOf`` the metadata analyzer validates ``--meta`` against.
+        """
+        if not cls.meta_schema_file:
+            return None
+        ref = resources.files("regis.schemas").joinpath(cls.meta_schema_file)
+        fragment = json.loads(ref.read_text(encoding="utf-8"))
+        return {
+            "type": "object",
+            "properties": {
+                "analyzers": {
+                    "type": "object",
+                    "properties": {cls.name: fragment},
+                }
+            },
+        }
+
+    #: Name of the external tool this analyzer runs, as the tools manifest
+    #: spells it (``grype``). Empty when it runs none.
+    tool: str = ""
+
+    #: What a result depends on, recorded in the report's ``producers`` so a
+    #: reader knows whether it can be reused: ``image`` (the image content
+    #: alone), ``database`` (the image and a database), ``time`` (the date of the
+    #: run or a remote state) or ``call`` (what the caller passed). The default
+    #: allows no reuse, so an analyzer that declares nothing is never held to be
+    #: reusable.
+    depends_on: str = "time"
+
+    @classmethod
+    def database_of(cls, report: dict[str, Any]) -> dict[str, Any] | None:
+        """Return what *report* says of the database it was matched against.
+
+        Override in an analyzer whose result depends on a database. The report
+        keeps ``built_at``, ``version`` and ``checksum`` of what is returned.
+        """
+        return None
+
+    @classmethod
+    def inputs_of(
+        cls, report: dict[str, Any], declared: Mapping[str, Any]
+    ) -> Mapping[str, Any] | None:
+        """Return the inputs *report* was produced from, or ``None`` when it reads none.
+
+        The report's ``producers`` entry keeps a digest of what is returned, so two
+        results for the same digest tell apart when an input changed. *declared* is
+        what ``--meta analyzers.<name>`` gave the run. By default an analyzer with a
+        :attr:`meta_schema_file` used those values; override in an analyzer that
+        resolves its inputs from other sources too, and return what it really used.
+        """
+        return declared if cls.meta_schema_file else None
 
     @classmethod
     def default_criteria(cls) -> list[dict[str, Any]]:

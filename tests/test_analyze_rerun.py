@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from click.testing import CliRunner
 
+from regis.core.model.report import REPORT_SCHEMA_VERSION
 from regis.adapters.driving.cli.cli import main
 from regis.core.domain.analyzers.metadata import MetadataAnalyzer
 
@@ -75,7 +76,7 @@ class TestRerunReportNotFound:
 class TestRerunMetadataUpdatesReport:
     """Happy-path: metadata analyzer patches an existing report on disk."""
 
-    @patch("regis.adapters.driving.cli.commands.analyze.validate_report")
+    @patch("regis.core.application.evaluate.validate_report")
     @patch("regis.adapters.driving.cli.commands.analyze._discover_analyzers")
     def test_rerun_metadata_updates_report(self, mock_discover, mock_validate):
         mock_discover.return_value = {"metadata": MetadataAnalyzer}
@@ -83,6 +84,8 @@ class TestRerunMetadataUpdatesReport:
         existing_report = {
             "version": "0.1.0",
             "request": {
+                "url": "registry.example/repo:latest",
+                "analyzers": [],
                 "registry": "r",
                 "repository": "repo",
                 "tag": "latest",
@@ -119,8 +122,51 @@ class TestRerunMetadataUpdatesReport:
             )
             assert "metadata" in updated["results"]
             assert updated["metadata"]["PROJECT_ID"] == "PROJ-42"
+            # A report written before producers existed gets no partial object.
+            assert "producers" not in updated
 
-    @patch("regis.adapters.driving.cli.commands.analyze.validate_report")
+    @patch("regis.core.application.evaluate.validate_report")
+    @patch("regis.adapters.driving.cli.commands.analyze._discover_analyzers")
+    def test_rerun_refreshes_only_its_producer(self, mock_discover, mock_validate):
+        mock_discover.return_value = {"metadata": MetadataAnalyzer}
+        oci = {"depends_on": "time"}
+        existing_report = {
+            "version": "0.1.0",
+            "request": {
+                "url": "registry.example/repo:latest",
+                "analyzers": [],
+                "registry": "r",
+                "repository": "repo",
+                "tag": "latest",
+                "timestamp": "2024-01-01T00:00:00+00:00",
+            },
+            "results": {"oci": {"analyzer": "oci"}},
+            "producers": {"oci": oci, "metadata": {"depends_on": "time"}},
+        }
+
+        runner = CliRunner()
+        with runner.isolated_filesystem():
+            report_dir = Path("my_report")
+            report_dir.mkdir()
+            (report_dir / "report.json").write_text(
+                json.dumps(existing_report), encoding="utf-8"
+            )
+
+            result = runner.invoke(
+                main,
+                ["analyze", "--rerun", "metadata", "--report", str(report_dir)],
+            )
+
+            assert result.exit_code == 0, result.output
+            updated = json.loads(
+                (report_dir / "report.json").read_text(encoding="utf-8")
+            )
+            assert updated["producers"] == {
+                "oci": oci,
+                "metadata": {"depends_on": "call"},
+            }
+
+    @patch("regis.core.application.evaluate.validate_report")
     @patch("regis.adapters.driving.cli.commands.analyze._discover_analyzers")
     def test_rerun_metadata_result_contains_analyzer_key(
         self, mock_discover, mock_validate
@@ -132,6 +178,8 @@ class TestRerunMetadataUpdatesReport:
         existing_report = {
             "version": "0.1.0",
             "request": {
+                "url": "registry.example/repo:latest",
+                "analyzers": [],
                 "registry": "r",
                 "repository": "repo",
                 "tag": "latest",
@@ -170,8 +218,8 @@ class TestRerunMetadataUpdatesReport:
 class TestRerunReplaysPlaybookEvaluation:
     """Playbook re-evaluation must run during --rerun."""
 
-    @patch("regis.adapters.driving.cli.commands.analyze.validate_report")
-    @patch("regis.adapters.driving.cli.commands.analyze.run_playbooks")
+    @patch("regis.core.application.evaluate.validate_report")
+    @patch("regis.core.application.evaluate.run_playbooks")
     @patch("regis.adapters.driving.cli.commands.analyze._discover_analyzers")
     def test_rerun_replays_playbook_evaluation(
         self, mock_discover, mock_run_playbooks, mock_validate
@@ -181,6 +229,8 @@ class TestRerunReplaysPlaybookEvaluation:
         existing_report = {
             "version": "0.1.0",
             "request": {
+                "url": "registry.example/repo:latest",
+                "analyzers": [],
                 "registry": "r",
                 "repository": "repo",
                 "tag": "latest",
@@ -226,6 +276,8 @@ class TestRerunMergeMeta:
         report = {
             "version": "0.1.0",
             "request": {
+                "url": "registry.example/repo:latest",
+                "analyzers": [],
                 "registry": "r",
                 "repository": "repo",
                 "tag": "latest",
@@ -236,7 +288,7 @@ class TestRerunMergeMeta:
         }
         (report_dir / "report.json").write_text(json.dumps(report), encoding="utf-8")
 
-    @patch("regis.adapters.driving.cli.commands.analyze.validate_report")
+    @patch("regis.core.application.evaluate.validate_report")
     @patch("regis.adapters.driving.cli.commands.analyze._discover_analyzers")
     def test_merge_meta_preserves_existing_keys(self, mock_discover, mock_validate):
         mock_discover.return_value = {"metadata": MetadataAnalyzer}
@@ -273,7 +325,7 @@ class TestRerunMergeMeta:
             assert updated["metadata"]["SHARED_KEY"] == "new"
             assert updated["metadata"]["NEW_KEY"] == "added"
 
-    @patch("regis.adapters.driving.cli.commands.analyze.validate_report")
+    @patch("regis.core.application.evaluate.validate_report")
     @patch("regis.adapters.driving.cli.commands.analyze._discover_analyzers")
     def test_without_merge_meta_replaces_metadata(self, mock_discover, mock_validate):
         mock_discover.return_value = {"metadata": MetadataAnalyzer}
@@ -350,4 +402,4 @@ class TestRerunBackfillsSchemaVersion:
             updated = json.loads(
                 (report_dir / "report.json").read_text(encoding="utf-8")
             )
-            assert updated["schemaVersion"] == 5
+            assert updated["schemaVersion"] == REPORT_SCHEMA_VERSION

@@ -51,19 +51,17 @@ class OciAnalyzer(BaseAnalyzer):
         return [
             {
                 "slug": "user-blacklist",
-                "description": "Image must not run as root.",
+                "description": "Image must not run as root. An empty user is root; a user name is not resolved to its uid.",
                 "level": "critical",
                 "tags": ["security"],
                 "params": {"forbidden_user": "root"},
-                "condition": {
-                    "!=": [
-                        {"var": "results.oci.platforms.0.user"},
-                        {"var": "criterion.params.forbidden_user"},
-                    ]
-                },
+                # Root is a fixed pattern, not a param: no playbook can switch it off.
+                # ponytail: reads the config string only; a named user with uid 0
+                # needs /etc/passwd and passes.
+                "condition": 'results.oci.platforms[0].user != "" && !results.oci.platforms[0].user.matches("^(root|0)(:.*)?$") && results.oci.platforms[0].user != criterion.params.forbidden_user',
                 "messages": {
-                    "pass": "Image does not run as '${criterion.params.forbidden_user}'.",  # nosec B105
-                    "fail": "Image configured to run as '${criterion.params.forbidden_user}'.",
+                    "pass": "Image runs as '${results.oci.platforms.0.user}', not as root.",  # nosec B105
+                    "fail": "Image runs as root or as '${criterion.params.forbidden_user}' (user '${results.oci.platforms.0.user}'; no user means root).",  # nosec B105
                 },
             },
             {
@@ -72,12 +70,7 @@ class OciAnalyzer(BaseAnalyzer):
                 "level": "warning",
                 "tags": ["hygiene"],
                 "params": {"max_mb": 1000},
-                "condition": {
-                    "<=": [
-                        {"var": "results.oci.platforms.0.size"},
-                        {"*": [{"var": "criterion.params.max_mb"}, 1048576]},
-                    ]
-                },
+                "condition": "results.oci.platforms[0].size <= double(criterion.params.max_mb) * 1048576.0",
                 "messages": {
                     "pass": "Image size is within limits (${results.oci.platforms.0.size} bytes).",  # nosec B105
                     "fail": "Image size exceeds ${criterion.params.max_mb} MB (${results.oci.platforms.0.size} bytes).",
@@ -89,12 +82,7 @@ class OciAnalyzer(BaseAnalyzer):
                 "level": "warning",
                 "tags": ["performance"],
                 "params": {"max_layers": 30},
-                "condition": {
-                    "<=": [
-                        {"var": "results.oci.platforms.0.layers_count"},
-                        {"var": "criterion.params.max_layers"},
-                    ]
-                },
+                "condition": "results.oci.platforms[0].layers_count <= criterion.params.max_layers",
                 "messages": {
                     "pass": "Image has ${results.oci.platforms.0.layers_count} layers.",  # nosec B105
                     "fail": "Image has too many layers (${results.oci.platforms.0.layers_count}). Max allowed: ${criterion.params.max_layers}.",
@@ -105,7 +93,7 @@ class OciAnalyzer(BaseAnalyzer):
                 "description": "Image tag should not be 'latest'.",
                 "level": "warning",
                 "tags": ["lifecycle"],
-                "condition": {"!=": [{"var": "request.tag"}, "latest"]},
+                "condition": 'request.tag != "latest"',
                 "messages": {
                     "pass": "Image tag is not 'latest'.",  # nosec B105
                     "fail": "Image is using the 'latest' tag. Use immutable version tags instead.",
@@ -117,18 +105,7 @@ class OciAnalyzer(BaseAnalyzer):
                 "level": "info",
                 "tags": ["compatibility"],
                 "params": {"min_platforms": 2},
-                "condition": {
-                    ">=": [
-                        {
-                            "reduce": [
-                                {"var": "results.oci.platforms"},
-                                {"+": [1, {"var": "accumulator"}]},
-                                0,
-                            ]
-                        },
-                        {"var": "criterion.params.min_platforms"},
-                    ]
-                },
+                "condition": "size(results.oci.platforms) >= criterion.params.min_platforms",
                 "messages": {
                     "pass": "Image supports ${results.oci.platforms.length} platforms.",  # nosec B105
                     "fail": "Image only supports ${results.oci.platforms.length} platforms (min required: ${criterion.params.min_platforms}).",
@@ -141,12 +118,7 @@ class OciAnalyzer(BaseAnalyzer):
                 "level": "warning",
                 "tags": ["compatibility"],
                 "params": {"platforms": ["linux/amd64", "linux/arm64"]},
-                "condition": {
-                    "contains_all": [
-                        {"var": "results.oci.platforms_supported"},
-                        {"var": "criterion.params.platforms"},
-                    ]
-                },
+                "condition": "criterion.params.platforms.all(p, p in results.oci.platforms_supported)",
                 "messages": {
                     "pass": "Image supports all required platforms.",  # nosec B105
                     "fail": "Image is missing required platforms (supported: ${results.oci.platforms_supported}; required: ${criterion.params.platforms}).",
@@ -159,12 +131,7 @@ class OciAnalyzer(BaseAnalyzer):
                 "level": "warning",
                 "tags": ["compatibility"],
                 "params": {"platforms": ["linux/amd64", "linux/arm64"]},
-                "condition": {
-                    "subset": [
-                        {"var": "results.oci.platforms_supported"},
-                        {"var": "criterion.params.platforms"},
-                    ]
-                },
+                "condition": "results.oci.platforms_supported.all(p, p in criterion.params.platforms)",
                 "messages": {
                     "pass": "All supported platforms are allowed.",  # nosec B105
                     "fail": "Image supports disallowed platforms: ${results.oci.platforms_supported} (allowed: ${criterion.params.platforms}).",
@@ -177,14 +144,7 @@ class OciAnalyzer(BaseAnalyzer):
                 "level": "warning",
                 "tags": ["compatibility"],
                 "params": {"platforms": ["windows/amd64"]},
-                "condition": {
-                    "!": {
-                        "intersects": [
-                            {"var": "results.oci.platforms_supported"},
-                            {"var": "criterion.params.platforms"},
-                        ]
-                    }
-                },
+                "condition": "!results.oci.platforms_supported.exists(p, p in criterion.params.platforms)",
                 "messages": {
                     "pass": "Image supports no forbidden platforms.",  # nosec B105
                     "fail": "Image supports forbidden platforms: ${results.oci.platforms_supported} (forbidden: ${criterion.params.platforms}).",
@@ -196,12 +156,7 @@ class OciAnalyzer(BaseAnalyzer):
                 "level": "warning",
                 "tags": ["security"],
                 "params": {"allowed_ports": ["80", "443"]},
-                "condition": {
-                    "subset": [
-                        {"var": "results.oci.platforms.0.exposed_ports"},
-                        {"var": "criterion.params.allowed_ports"},
-                    ]
-                },
+                "condition": "results.oci.platforms[0].exposed_ports.all(p, p in criterion.params.allowed_ports)",
                 "messages": {
                     "pass": "All exposed ports are allowed.",  # nosec B105
                     "fail": "Image exposes unauthorized ports: ${results.oci.platforms.0.exposed_ports}.",
@@ -213,12 +168,7 @@ class OciAnalyzer(BaseAnalyzer):
                 "level": "warning",
                 "tags": ["metadata"],
                 "params": {"labels": ["org.opencontainers.image.source"]},
-                "condition": {
-                    "contains_all": [
-                        {"keys": [{"var": "results.oci.platforms.0.labels"}]},
-                        {"var": "criterion.params.labels"},
-                    ]
-                },
+                "condition": "criterion.params.labels.all(l, l in results.oci.platforms[0].labels)",
                 "messages": {
                     "pass": "All required labels are present.",  # nosec B105
                     "fail": "Image is missing one or more required labels: ${criterion.params.labels}.",
@@ -230,14 +180,7 @@ class OciAnalyzer(BaseAnalyzer):
                 "level": "critical",
                 "tags": ["security"],
                 "params": {"keys": ["DEBUG", "SECRET_KEY"]},
-                "condition": {
-                    "!": {
-                        "env_contains": [
-                            {"var": "results.oci.platforms.0.env"},
-                            {"var": "criterion.params.keys"},
-                        ]
-                    }
-                },
+                "condition": "!results.oci.platforms[0].env.exists(e, criterion.params.keys.exists(k, e.contains(k)))",
                 "messages": {
                     "pass": "No forbidden environment variables found.",  # nosec B105
                     "fail": "Image contains one or more forbidden environment variables.",
@@ -356,7 +299,7 @@ class OciAnalyzer(BaseAnalyzer):
                 "inspector get_blob/get_manifest failed for %s", ref, exc_info=True
             )
             result.setdefault("labels", {})
-            result.setdefault("user", "unknown")
+            result.setdefault("user", None)  # unreadable: the rule is incomplete
             result.setdefault("env", [])
             result.setdefault("exposed_ports", [])
 
